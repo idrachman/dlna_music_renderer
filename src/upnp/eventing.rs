@@ -50,7 +50,6 @@ const QUEUE_DEPTH: usize = 32;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventVar {
     pub name: &'static str,
-    pub channel: Option<&'static str>,
     pub value: String,
 }
 
@@ -58,15 +57,7 @@ impl EventVar {
     pub fn new(name: &'static str, value: impl Into<String>) -> Self {
         Self {
             name,
-            channel: None,
             value: value.into(),
-        }
-    }
-
-    pub fn channel(self, channel: &'static str) -> Self {
-        Self {
-            channel: Some(channel),
-            ..self
         }
     }
 }
@@ -243,11 +234,12 @@ fn last_change_event(service: Service, vars: &[EventVar]) -> String {
     };
     let mut event = format!(r#"<Event xmlns="{namespace}"><InstanceID val="0">"#);
     for var in vars {
-        let _ = write!(event, "<{}", var.name);
-        if let Some(channel) = var.channel {
-            let _ = write!(event, r#" channel="{channel}""#);
-        }
-        let _ = write!(event, r#" val="{}"/>"#, xml::escape(&var.value));
+        let _ = write!(
+            event,
+            r#"<{} val="{}"/>"#,
+            var.name,
+            xml::escape(&var.value)
+        );
     }
     event.push_str("</InstanceID></Event>");
     property_set(&[("LastChange", event)])
@@ -477,12 +469,12 @@ mod tests {
     fn last_change_is_double_escaped() {
         let body = last_change_event(
             Service::RenderingControl,
-            &[EventVar::new("Volume", "40").channel("Master")],
+            &[EventVar::new("PresetNameList", "FactoryDefaults")],
         );
         assert!(body.contains(
             "<LastChange>&lt;Event xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/RCS/&quot;&gt;"
         ));
-        assert!(body.contains("&lt;Volume channel=&quot;Master&quot; val=&quot;40&quot;/&gt;"));
+        assert!(body.contains("&lt;PresetNameList val=&quot;FactoryDefaults&quot;/&gt;"));
 
         let av = last_change_event(
             Service::AvTransport,

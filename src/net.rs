@@ -22,10 +22,15 @@ pub fn local_ip_for(peer: IpAddr) -> std::io::Result<IpAddr> {
 }
 
 /// Picks the IPv4 address to advertise in SSDP announcements.
+///
+/// Prefers the interface holding the default route (the real LAN adapter).
+/// The multicast route is only a fallback for networks with no gateway:
+/// virtual adapters (WSL, Hyper-V, VPNs) often claim it, and an address on
+/// one of those is unreachable from the LAN.
 pub fn primary_ipv4() -> Ipv4Addr {
     let candidates = [
-        IpAddr::V4(SSDP_MULTICAST),
         IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+        IpAddr::V4(SSDP_MULTICAST),
     ];
     candidates
         .into_iter()

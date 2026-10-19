@@ -1,0 +1,25 @@
+//! Bit-perfect playback of FLAC and AIFF streams.
+//!
+//! ```text
+//! HTTP ─▶ source ─▶ decoder ─▶ player ─▶ output ─▶ backend ─▶ DAC
+//! ```
+//!
+//! `output` defines the interface every backend implements and picks one
+//! from `[audio] backend`. Backends are grouped by platform: `windows`
+//! (WASAPI, ASIO) and `linux` (ALSA).
+//!
+//! Samples are carried as MSB-aligned `i32` from decoder to device and are
+//! never resampled, mixed, dithered or volume-scaled.
+
+mod decoder;
+mod format;
+#[cfg(target_os = "linux")]
+mod linux;
+mod output;
+mod player;
+mod source;
+#[cfg(windows)]
+mod windows;
+
+pub use output::{available_backends, list_devices};
+pub use player::{Command, PlayerHandle, channel, spawn};

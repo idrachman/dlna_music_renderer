@@ -128,7 +128,7 @@ fn control(service: Service, state: &AppState, body: &str) -> Response {
 
     let result = match service {
         Service::AvTransport => av_transport::invoke(&state.renderer, &request),
-        Service::RenderingControl => rendering_control::invoke(&state.renderer, &request),
+        Service::RenderingControl => rendering_control::invoke(&request),
         Service::ConnectionManager => connection_manager::invoke(&state.renderer, &request),
     };
     match result {

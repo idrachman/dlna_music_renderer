@@ -1,0 +1,244 @@
+//! FLAC / AIFF decoding to MSB-aligned interleaved `i32` samples.
+
+use anyhow::{Context, anyhow, bail};
+use symphonia::core::{
+    codecs::{CodecParameters, audio::AudioDecoder, audio::AudioDecoderOptions},
+    errors::Error as SymphoniaError,
+    formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType, probe::Hint},
+    io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions},
+    meta::MetadataOptions,
+    units::Time,
+};
+use tracing::warn;
+
+use super::format::StreamFormat;
+
+pub struct TrackDecoder {
+    reader: Box<dyn FormatReader>,
+    decoder: Box<dyn AudioDecoder>,
+    track_id: u32,
+    format: StreamFormat,
+    duration_seconds: Option<u64>,
+    samples: Vec<i32>,
+    /// Frames still to drop after an accurate seek, which lands on the
+    /// packet containing the target rather than on the target itself.
+    skip_frames: u64,
+}
+
+impl TrackDecoder {
+    /// Probes the container and prepares a decoder for its first audio track.
+    ///
+    /// Only FLAC and AIFF demuxers and the FLAC / PCM codecs are compiled
+    /// in (see Cargo.toml), so anything else fails here.
+    pub fn open(
+        source: Box<dyn MediaSource>,
+        mime_type: Option<&str>,
+        uri: &str,
+    ) -> anyhow::Result<Self> {
+        let mut hint = Hint::new();
+        if let Some(mime) = mime_type {
+            hint.mime_type(mime);
+        }
+        if let Some(extension) = extension_of(uri) {
+            hint.with_extension(extension);
+        }
+
+        let stream = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
+        let reader = symphonia::default::get_probe()
+            .probe(
+                &hint,
+                stream,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .context("not a FLAC or AIFF stream")?;
+
+        let track = reader
+            .default_track(TrackType::Audio)
+            .ok_or_else(|| anyhow!("the stream has no audio track"))?;
+        let Some(CodecParameters::Audio(params)) = &track.codec_params else {
+            bail!("the audio track has no codec parameters");
+        };
+        let sample_rate = params
+            .sample_rate
+            .ok_or_else(|| anyhow!("the stream does not declare a sample rate"))?;
+        let channels = params
+            .channels
+            .as_ref()
+            .map(|channels| channels.count())
+            .ok_or_else(|| anyhow!("the stream does not declare a channel layout"))?;
+        let bits_per_sample = params.bits_per_sample.unwrap_or(32);
+        let duration_seconds = track
+            .num_frames
+            .map(|frames| frames / u64::from(sample_rate));
+        let track_id = track.id;
+
+        let decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .context("no decoder for this codec")?;
+
+        Ok(Self {
+            reader,
+            decoder,
+            track_id,
+            format: StreamFormat {
+                sample_rate,
+                channels: u16::try_from(channels).context("too many channels")?,
+                bits_per_sample: u16::try_from(bits_per_sample).unwrap_or(32),
+            },
+            duration_seconds,
+            samples: Vec::new(),
+            skip_frames: 0,
+        })
+    }
+
+    pub fn format(&self) -> StreamFormat {
+        self.format
+    }
+
+    pub fn duration_seconds(&self) -> Option<u64> {
+        self.duration_seconds
+    }
+
+    /// Decodes the next block of interleaved samples; `None` at the end.
+    pub fn next_block(&mut self) -> anyhow::Result<Option<&[i32]>> {
+        loop {
+            let packet = match self.reader.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => return Ok(None),
+                // Some demuxers report the end of the stream as an EOF error.
+                Err(SymphoniaError::IoError(error))
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    return Ok(None);
+                }
+                Err(error) => return Err(error).context("reading the stream"),
+            };
+            if packet.track_id != self.track_id {
+                continue;
+            }
+
+            let block = match self.decoder.decode(&packet) {
+                Ok(block) => block,
+                // A corrupt frame is skipped, as other players do.
+                Err(SymphoniaError::DecodeError(reason)) => {
+                    warn!(reason, "skipping undecodable frame");
+                    continue;
+                }
+                Err(error) => return Err(error).context("decoding"),
+            };
+
+            let spec = block.spec();
+            if spec.rate() != self.format.sample_rate
+                || spec.channels().count() != usize::from(self.format.channels)
+            {
+                bail!("the stream changed format mid-track");
+            }
+
+            // 16- and 24-bit samples convert to i32 by a left shift, which
+            // keeps them bit-exact and MSB-aligned.
+            block.copy_to_vec_interleaved::<i32>(&mut self.samples);
+
+            let channels = usize::from(self.format.channels);
+            let frames = (self.samples.len() / channels) as u64;
+            if self.skip_frames >= frames {
+                self.skip_frames -= frames;
+                continue;
+            }
+            let skip = std::mem::take(&mut self.skip_frames) as usize * channels;
+            return Ok(Some(&self.samples[skip..]));
+        }
+    }
+
+    /// Seeks to `seconds`, sample-accurately. Returns the position reached.
+    pub fn seek(&mut self, seconds: u64) -> anyhow::Result<u64> {
+        let time = Time::try_new(i64::try_from(seconds)?, 0)
+            .ok_or_else(|| anyhow!("seek target out of range"))?;
+        let seeked = self
+            .reader
+            .seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time,
+                    track_id: Some(self.track_id),
+                },
+            )
+            .context("seeking")?;
+        self.decoder.reset();
+        // FLAC and AIFF timestamps count frames, so the difference is the
+        // number of frames to discard before the target.
+        self.skip_frames =
+            u64::try_from(seeked.required_ts.get() - seeked.actual_ts.get()).unwrap_or(0);
+        Ok(seconds)
+    }
+}
+
+fn extension_of(uri: &str) -> Option<&str> {
+    let path = uri.split(['?', '#']).next()?;
+    let file = path.rsplit('/').next()?;
+    file.rsplit_once('.').map(|(_, extension)| extension)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::TrackDecoder;
+
+    /// Builds a minimal AIFF file: 16-bit stereo PCM.
+    fn aiff(sample_rate: u16, frames: &[[i16; 2]]) -> Vec<u8> {
+        let mut ssnd = vec![0u8; 8]; // offset + block size
+        for frame in frames {
+            for sample in frame {
+                ssnd.extend_from_slice(&sample.to_be_bytes());
+            }
+        }
+
+        let mut comm = Vec::new();
+        comm.extend_from_slice(&2u16.to_be_bytes()); // channels
+        comm.extend_from_slice(&(frames.len() as u32).to_be_bytes());
+        comm.extend_from_slice(&16u16.to_be_bytes()); // bits
+        // Sample rate as an 80-bit extended float.
+        let exponent = 16383 + 15 - sample_rate.leading_zeros() as u16;
+        let mantissa = (u64::from(sample_rate)) << (63 - (15 - sample_rate.leading_zeros()));
+        comm.extend_from_slice(&exponent.to_be_bytes());
+        comm.extend_from_slice(&mantissa.to_be_bytes());
+
+        let mut body = b"AIFF".to_vec();
+        for (id, chunk) in [(b"COMM", comm), (b"SSND", ssnd)] {
+            body.extend_from_slice(id);
+            body.extend_from_slice(&(chunk.len() as u32).to_be_bytes());
+            body.extend_from_slice(&chunk);
+        }
+        let mut file = b"FORM".to_vec();
+        file.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        file.extend_from_slice(&body);
+        file
+    }
+
+    #[test]
+    fn decodes_aiff_bit_exactly() {
+        let frames: Vec<[i16; 2]> = (0..4410)
+            .map(|i| [(i * 7) as i16, -((i * 13) as i16)])
+            .collect();
+        let file = aiff(44_100, &frames);
+        let mut decoder =
+            TrackDecoder::open(Box::new(Cursor::new(file)), Some("audio/aiff"), "x.aiff").unwrap();
+
+        let format = decoder.format();
+        assert_eq!(format.sample_rate, 44_100);
+        assert_eq!(format.channels, 2);
+        assert_eq!(format.bits_per_sample, 16);
+
+        let mut decoded = Vec::new();
+        while let Some(block) = decoder.next_block().unwrap() {
+            decoded.extend_from_slice(block);
+        }
+        let expected: Vec<i32> = frames
+            .iter()
+            .flatten()
+            .map(|&sample| i32::from(sample) << 16)
+            .collect();
+        assert_eq!(decoded, expected);
+    }
+}

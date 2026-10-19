@@ -201,7 +201,7 @@ pub fn invoke(
             let s = renderer.snapshot();
             Ok(vec![
                 ("CurrentTransportState", s.state.upnp_name().to_owned()),
-                ("CurrentTransportStatus", "OK".to_owned()),
+                ("CurrentTransportStatus", s.status.upnp_name().to_owned()),
                 ("CurrentSpeed", "1".to_owned()),
             ])
         }
@@ -302,7 +302,7 @@ pub fn last_change_values(s: &TransportSnapshot) -> Vec<EventVar> {
     let duration = duration(s);
     vec![
         EventVar::new("TransportState", s.state.upnp_name()),
-        EventVar::new("TransportStatus", "OK"),
+        EventVar::new("TransportStatus", s.status.upnp_name()),
         EventVar::new("TransportPlaySpeed", "1"),
         EventVar::new("CurrentPlayMode", "NORMAL"),
         EventVar::new("PlaybackStorageMedium", play_medium(s)),

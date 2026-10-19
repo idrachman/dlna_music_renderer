@@ -141,15 +141,6 @@ fn namespace_of(start: &quick_xml::events::BytesStart<'_>) -> String {
         .unwrap_or_default()
 }
 
-/// Parses a UPnP boolean (`0`/`1`, `true`/`false`, `yes`/`no`).
-pub fn parse_bool(value: &str) -> Result<bool, UpnpError> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" => Ok(true),
-        "0" | "false" | "no" => Ok(false),
-        _ => Err(UpnpError::INVALID_ARGS),
-    }
-}
-
 fn xml_response(status: StatusCode, body: String) -> Response {
     (
         status,
@@ -190,7 +181,7 @@ pub fn fault(error: UpnpError) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{Request, UpnpError, parse_bool};
+    use super::{Request, UpnpError};
 
     #[test]
     fn parses_action_namespace_and_escaped_arguments() {
@@ -234,12 +225,5 @@ mod tests {
     fn rejects_bodies_without_an_action() {
         assert!(Request::parse("<a/>").is_err());
         assert!(Request::parse("").is_err());
-    }
-
-    #[test]
-    fn upnp_booleans() {
-        assert_eq!(parse_bool("1"), Ok(true));
-        assert_eq!(parse_bool("False"), Ok(false));
-        assert!(parse_bool("maybe").is_err());
     }
 }

@@ -2,7 +2,10 @@ use std::fmt;
 
 use tokio::sync::watch;
 
-use crate::didl::{self, FormatCheck, TrackMetadata};
+use crate::{
+    audio::{Command, PlayerHandle},
+    didl::{self, FormatCheck, TrackMetadata},
+};
 
 /// UPnP recommends friendly names shorter than 64 characters.
 pub const MAX_FRIENDLY_NAME_CHARS: usize = 63;
@@ -26,25 +29,46 @@ impl TransportState {
     }
 }
 
+/// UPnP `TransportStatus`: whether the last playback attempt failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransportStatus {
+    Ok,
+    ErrorOccurred,
+}
+
+impl TransportStatus {
+    pub fn upnp_name(self) -> &'static str {
+        match self {
+            Self::Ok => "OK",
+            Self::ErrorOccurred => "ERROR_OCCURRED",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransportSnapshot {
     pub state: TransportState,
+    pub status: TransportStatus,
     pub uri: String,
     /// The DIDL-Lite document exactly as the control point sent it.
     pub metadata: String,
     /// `metadata`, parsed. `None` when it was empty or unreadable.
     pub track: Option<TrackMetadata>,
-    pub volume: u8,
-    pub muted: bool,
+    /// Length reported by the decoder, used when the metadata has none.
+    pub decoded_duration_seconds: Option<u64>,
     pub position_seconds: u64,
+    /// Identifies the current `SetAVTransportURI`, so late reports from the
+    /// player about a previous track are ignored.
+    session: u64,
 }
 
 impl TransportSnapshot {
     pub fn duration_seconds(&self) -> Option<u64> {
         self.track
-            .as_ref()?
-            .resource_for(&self.uri)?
-            .duration_seconds
+            .as_ref()
+            .and_then(|track| track.resource_for(&self.uri))
+            .and_then(|res| res.duration_seconds)
+            .or(self.decoded_duration_seconds)
     }
 
     pub fn protocol_info(&self) -> Option<&str> {
@@ -53,6 +77,11 @@ impl TransportSnapshot {
             .resource_for(&self.uri)?
             .protocol_info
             .as_deref()
+    }
+
+    fn mime_type(&self) -> Option<String> {
+        let track = self.track.as_ref()?;
+        Some(track.resource_for(&self.uri)?.mime_type()?.to_owned())
     }
 }
 
@@ -105,26 +134,32 @@ pub fn validate_friendly_name(name: &str) -> Result<String, FriendlyNameError> {
 /// Shared renderer state. Every change is published through `watch`
 /// channels, so SSDP, GENA eventing and settings persistence can react
 /// without the UPnP handlers knowing about them.
+///
+/// Transport actions update the state and forward a command to the audio
+/// player; the player reports progress back through the `report_*` methods.
 pub struct Renderer {
     pub uuid: String,
     friendly_name: watch::Sender<String>,
     transport: watch::Sender<TransportSnapshot>,
+    player: PlayerHandle,
 }
 
 impl Renderer {
-    pub fn new(uuid: String, friendly_name: String) -> Self {
+    pub fn new(uuid: String, friendly_name: String, player: PlayerHandle) -> Self {
         Self {
             uuid,
             friendly_name: watch::Sender::new(friendly_name),
             transport: watch::Sender::new(TransportSnapshot {
                 state: TransportState::NoMedia,
+                status: TransportStatus::Ok,
                 uri: String::new(),
                 metadata: String::new(),
                 track: None,
-                volume: 50,
-                muted: false,
+                decoded_duration_seconds: None,
                 position_seconds: 0,
+                session: 0,
             }),
+            player,
         }
     }
 
@@ -180,18 +215,27 @@ impl Renderer {
         if !uri.is_empty() && didl::check_format(&uri, track.as_ref()) == FormatCheck::Unsupported {
             return Err(TransportError::UnsupportedFormat);
         }
-        self.update(|state| {
+        let command = self.update(|state| {
             state.uri = uri;
             state.metadata = metadata;
             state.track = track;
+            state.decoded_duration_seconds = None;
             state.position_seconds = 0;
+            state.status = TransportStatus::Ok;
+            state.session += 1;
             state.state = if state.uri.is_empty() {
                 TransportState::NoMedia
             } else {
                 TransportState::Stopped
             };
-            Ok(())
-        })
+            Ok(Command::Load {
+                session: state.session,
+                uri: state.uri.clone(),
+                mime_type: state.mime_type(),
+            })
+        })?;
+        self.player.send(command);
+        Ok(())
     }
 
     pub fn play(&self) -> Result<(), TransportError> {
@@ -200,8 +244,11 @@ impl Renderer {
                 return Err(TransportError::NoMedia);
             }
             state.state = TransportState::Playing;
+            state.status = TransportStatus::Ok;
             Ok(())
-        })
+        })?;
+        self.player.send(Command::Play);
+        Ok(())
     }
 
     pub fn pause(&self) -> Result<(), TransportError> {
@@ -211,7 +258,9 @@ impl Renderer {
                 Ok(())
             }
             _ => Err(TransportError::TransitionNotAvailable),
-        })
+        })?;
+        self.player.send(Command::Pause);
+        Ok(())
     }
 
     pub fn stop(&self) {
@@ -222,6 +271,7 @@ impl Renderer {
             }
             Ok(())
         });
+        self.player.send(Command::Stop);
     }
 
     pub fn seek(&self, seconds: u64) -> Result<(), TransportError> {
@@ -237,30 +287,66 @@ impl Renderer {
             }
             state.position_seconds = seconds;
             Ok(())
-        })
+        })?;
+        self.player.send(Command::Seek(seconds));
+        Ok(())
     }
 
-    pub fn set_volume(&self, volume: u8) {
+    // Reports from the audio player. Each carries the session it belongs
+    // to; anything about an earlier track is ignored.
+
+    fn report(&self, session: u64, change: impl FnOnce(&mut TransportSnapshot)) {
         let _ = self.update(|state| {
-            state.volume = volume.min(100);
+            if state.session == session {
+                change(state);
+            }
             Ok(())
         });
     }
 
-    pub fn set_mute(&self, muted: bool) {
-        let _ = self.update(|state| {
-            state.muted = muted;
-            Ok(())
+    pub fn report_position(&self, session: u64, seconds: u64) {
+        self.report(session, |state| {
+            if state.state == TransportState::Playing {
+                state.position_seconds = seconds;
+            }
+        });
+    }
+
+    pub fn report_duration(&self, session: u64, seconds: u64) {
+        self.report(session, |state| {
+            state.decoded_duration_seconds = Some(seconds)
+        });
+    }
+
+    /// The track played to the end. Control points watch for this STOPPED
+    /// transition to send the next track.
+    pub fn report_track_ended(&self, session: u64) {
+        self.report(session, |state| {
+            state.state = TransportState::Stopped;
+            state.position_seconds = 0;
+        });
+    }
+
+    pub fn report_failure(&self, session: u64) {
+        self.report(session, |state| {
+            state.state = TransportState::Stopped;
+            state.status = TransportStatus::ErrorOccurred;
+            state.position_seconds = 0;
         });
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FriendlyNameError, Renderer, TransportError, TransportState};
+    use super::{FriendlyNameError, Renderer, TransportError, TransportState, TransportStatus};
+    use crate::audio::{self, Command, PlayerHandle};
 
     fn renderer() -> Renderer {
-        Renderer::new("test".to_owned(), "Test".to_owned())
+        Renderer::new(
+            "test".to_owned(),
+            "Test".to_owned(),
+            PlayerHandle::detached(),
+        )
     }
 
     #[test]
@@ -295,11 +381,57 @@ mod tests {
     fn changes_notify_subscribers_only_when_state_differs() {
         let renderer = renderer();
         let mut changes = renderer.subscribe();
-        renderer.set_volume(50);
+        renderer.stop();
         assert!(!changes.has_changed().unwrap());
-        renderer.set_volume(70);
+        renderer
+            .set_uri("http://media/song.flac".to_owned(), String::new())
+            .unwrap();
         assert!(changes.has_changed().unwrap());
-        assert_eq!(changes.borrow_and_update().volume, 70);
+        assert_eq!(changes.borrow_and_update().state, TransportState::Stopped);
+    }
+
+    #[test]
+    fn actions_are_forwarded_to_the_player() {
+        let (player, inbox) = audio::channel();
+        let renderer = Renderer::new("test".to_owned(), "Test".to_owned(), player);
+        renderer
+            .set_uri("http://media/song.flac".to_owned(), String::new())
+            .unwrap();
+        renderer.play().unwrap();
+        renderer.seek(10).unwrap();
+
+        match inbox.try_recv() {
+            Ok(Command::Load { session, uri, .. }) => {
+                assert_eq!(session, 1);
+                assert_eq!(uri, "http://media/song.flac");
+            }
+            other => panic!("expected Load, got {other:?}"),
+        }
+        assert!(matches!(inbox.try_recv(), Ok(Command::Play)));
+        assert!(matches!(inbox.try_recv(), Ok(Command::Seek(10))));
+    }
+
+    #[test]
+    fn stale_player_reports_are_ignored() {
+        let renderer = renderer();
+        renderer
+            .set_uri("http://media/a.flac".to_owned(), String::new())
+            .unwrap();
+        renderer.play().unwrap();
+        renderer
+            .set_uri("http://media/b.flac".to_owned(), String::new())
+            .unwrap();
+        renderer.play().unwrap();
+
+        renderer.report_failure(1); // about a.flac
+        assert_eq!(renderer.snapshot().state, TransportState::Playing);
+
+        renderer.report_position(2, 42);
+        assert_eq!(renderer.snapshot().position_seconds, 42);
+        renderer.report_failure(2);
+        let snapshot = renderer.snapshot();
+        assert_eq!(snapshot.state, TransportState::Stopped);
+        assert_eq!(snapshot.status, TransportStatus::ErrorOccurred);
     }
 
     #[test]

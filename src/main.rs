@@ -1,3 +1,4 @@
+mod audio;
 mod config;
 mod didl;
 mod net;
@@ -12,23 +13,34 @@ use anyhow::Context;
 use config::Config;
 use renderer::Renderer;
 use tokio::{net::TcpListener, sync::watch};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
-/// How long to wait for SSDP byebye messages to go out on shutdown.
+/// How long to wait for SSDP byebye messages and the player on shutdown.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args().skip(1).any(|arg| arg == "--list-devices") {
+        print_device_list();
+        return Ok(());
+    }
+
     tracing_subscriber::fmt().with_target(false).init();
 
     let config_path = Config::default_path();
     let config = Config::load_or_create(&config_path)?;
     info!(name = %config.friendly_name, uuid = %config.uuid, settings = %config_path.display(), "starting renderer");
 
+    check_output_device(&config.audio);
+
+    let (player, player_inbox) = audio::channel();
     let renderer = Arc::new(Renderer::new(
         config.uuid.clone(),
         config.friendly_name.clone(),
+        player.clone(),
     ));
+    let player_thread = audio::spawn(player_inbox, config.audio.clone(), Arc::clone(&renderer))
+        .context("starting the player thread")?;
     tokio::spawn(persist_friendly_name(
         renderer.subscribe_friendly_name(),
         config.clone(),
@@ -69,6 +81,14 @@ async fn main() -> anyhow::Result<()> {
         Ok(Err(error)) => error!(%error, "SSDP task failed"),
         _ => {}
     }
+
+    // Let the player release the audio device before exiting.
+    player.send(audio::Command::Shutdown);
+    let _ = tokio::time::timeout(
+        SHUTDOWN_GRACE,
+        tokio::task::spawn_blocking(move || player_thread.join()),
+    )
+    .await;
     Ok(())
 }
 
@@ -84,6 +104,95 @@ async fn persist_friendly_name(
         match config.save(&path) {
             Ok(()) => info!(name = %config.friendly_name, "renderer name saved"),
             Err(error) => error!(%error, "could not save renderer name"),
+        }
+    }
+}
+
+/// `--list-devices`: prints every output device that can be assigned to
+/// `[audio] output_device`, with the formats it can play bit-perfect.
+fn print_device_list() {
+    for backend in audio::available_backends() {
+        println!(
+            "{} output devices (backend = \"{}\"):
+",
+            backend.config_name().to_uppercase(),
+            backend.config_name()
+        );
+        let devices = match audio::list_devices(backend) {
+            Ok(devices) => devices,
+            Err(error) => {
+                println!(
+                    "  could not list devices: {error:#}
+"
+                );
+                continue;
+            }
+        };
+        if devices.is_empty() {
+            println!(
+                "  none found
+"
+            );
+        }
+        for device in devices {
+            let default = if device.is_default {
+                "   (system default)"
+            } else {
+                ""
+            };
+            println!("  output_device = {:?}{default}", device.name);
+            match device.bit_perfect_formats {
+                Some(formats) if formats.is_empty() => println!(
+                    "      no exclusive-mode formats reported (device busy, or exclusive mode disabled)"
+                ),
+                Some(formats) => {
+                    println!("      bit-perfect stereo formats:");
+                    for support in formats {
+                        let bits: Vec<String> = support.bits.iter().map(u16::to_string).collect();
+                        println!(
+                            "        {:>9}  {}-bit",
+                            format_rate(support.sample_rate),
+                            bits.join("/")
+                        );
+                    }
+                }
+                None => {}
+            }
+            println!();
+        }
+    }
+}
+
+/// 44100 -> "44.1 kHz", 48000 -> "48 kHz".
+fn format_rate(hz: u32) -> String {
+    if hz.is_multiple_of(1000) {
+        format!("{} kHz", hz / 1000)
+    } else {
+        format!("{:.1} kHz", f64::from(hz) / 1000.0)
+    }
+}
+
+/// Warns at startup when `output_device` names a device that does not exist,
+/// instead of failing later on the first Play.
+fn check_output_device(audio: &config::AudioConfig) {
+    let devices = match audio::list_devices(audio.backend) {
+        Ok(devices) => devices,
+        Err(error) => return warn!(%error, "could not list audio devices"),
+    };
+    match &audio.output_device {
+        Some(name) if devices.iter().any(|device| &device.name == name) => {
+            info!(device = %name, "audio output device");
+        }
+        Some(name) => warn!(
+            device = %name,
+            "output_device not found; run with --list-devices to see valid names"
+        ),
+        None => {
+            let default = devices.iter().find(|device| device.is_default);
+            info!(
+                device = default.map_or("(none)", |device| device.name.as_str()),
+                "no output_device set, using the system default"
+            );
         }
     }
 }

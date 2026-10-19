@@ -34,6 +34,8 @@ pub struct Config {
     /// LAN address to advertise. When unset, the address of the interface
     /// that routes to the SSDP multicast group is used.
     pub advertise_ip: Option<Ipv4Addr>,
+    /// Audio output. Kept last: TOML tables must follow plain values.
+    pub audio: AudioConfig,
 }
 
 impl Default for Config {
@@ -43,8 +45,53 @@ impl Default for Config {
             uuid: Uuid::new_v4().to_string(),
             http_port: DEFAULT_HTTP_PORT,
             advertise_ip: None,
+            audio: AudioConfig::default(),
         }
     }
+}
+
+/// Which audio API drives the output device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioBackend {
+    /// Windows, exclusive mode (bit-perfect).
+    Wasapi,
+    /// Windows, ASIO driver. Requires building with `--features asio`.
+    Asio,
+    /// Linux. Use a `hw:` device for bit-perfect output.
+    Alsa,
+}
+
+impl Default for AudioBackend {
+    fn default() -> Self {
+        if cfg!(windows) {
+            Self::Wasapi
+        } else {
+            Self::Alsa
+        }
+    }
+}
+
+impl AudioBackend {
+    /// The value written in `renderer.toml`.
+    pub fn config_name(self) -> &'static str {
+        match self {
+            Self::Wasapi => "wasapi",
+            Self::Asio => "asio",
+            Self::Alsa => "alsa",
+        }
+    }
+}
+
+/// `[audio]` section of `renderer.toml`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioConfig {
+    pub backend: AudioBackend,
+    /// Output device: a WASAPI device's friendly name, an ASIO driver name,
+    /// or an ALSA PCM name such as `hw:CARD=DAC,DEV=0`. Unset means the
+    /// system default device. Run with `--list-devices` to see the names.
+    pub output_device: Option<String>,
 }
 
 impl Config {
