@@ -171,7 +171,6 @@ impl Renderer {
     /// save it to the settings file.
     ///
     /// Returns the name as stored (trimmed).
-    #[allow(dead_code)] // Called by the web front-end on port 3200 once it exists.
     pub fn set_friendly_name(&self, name: &str) -> Result<String, FriendlyNameError> {
         let name = validate_friendly_name(name)?;
         self.friendly_name.send_if_modified(|current| {

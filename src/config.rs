@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::renderer::validate_friendly_name;
 
 /// Environment variable that overrides where the settings file lives.
-const CONFIG_PATH_ENV: &str = "DLNA_RENDERER_CONFIG";
+const CONFIG_PATH_ENV: &str = "DLNA_RENDERER_TOML_CONFIG_FILE_PATH";
 const DEFAULT_CONFIG_FILE: &str = "renderer.toml";
 
 pub const DEFAULT_FRIENDLY_NAME: &str = "Default Rust DLNA Renderer";

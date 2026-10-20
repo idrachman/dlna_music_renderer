@@ -21,5 +21,5 @@ mod source;
 #[cfg(windows)]
 mod windows;
 
-pub use output::{available_backends, list_devices};
+pub use output::{DeviceInfo, available_backends, list_devices};
 pub use player::{Command, PlayerHandle, channel, spawn};

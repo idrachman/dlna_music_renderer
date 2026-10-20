@@ -1,6 +1,7 @@
 mod audio;
 mod config;
 mod didl;
+mod frontend;
 mod net;
 mod renderer;
 mod ssdp;
@@ -12,7 +13,10 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::Context;
 use config::Config;
 use renderer::Renderer;
-use tokio::{net::TcpListener, sync::watch};
+use tokio::{
+    net::TcpListener,
+    sync::{Mutex, watch},
+};
 use tracing::{error, info, warn};
 
 /// How long to wait for SSDP byebye messages and the player on shutdown.
@@ -29,6 +33,7 @@ async fn main() -> anyhow::Result<()> {
 
     let config_path = Config::default_path();
     let config = Config::load_or_create(&config_path)?;
+    let shared_config = Arc::new(Mutex::new(config.clone()));
     info!(name = %config.friendly_name, uuid = %config.uuid, settings = %config_path.display(), "starting renderer");
 
     check_output_device(&config.audio);
@@ -43,14 +48,21 @@ async fn main() -> anyhow::Result<()> {
         .context("starting the player thread")?;
     tokio::spawn(persist_friendly_name(
         renderer.subscribe_friendly_name(),
-        config.clone(),
-        config_path,
+        Arc::clone(&shared_config),
+        config_path.clone(),
     ));
 
     let events = upnp::EventHub::new(Arc::clone(&renderer));
     tokio::spawn(Arc::clone(&events).run());
 
-    let app = upnp::router(Arc::clone(&renderer), events);
+    let (restart_tx, restart_rx) = watch::channel(false);
+    let mut graceful_restart_rx = restart_rx.clone();
+    let app = upnp::router(Arc::clone(&renderer), events).merge(frontend::router(
+        Arc::clone(&renderer),
+        Arc::clone(&shared_config),
+        config_path,
+        restart_tx,
+    ));
     let listener = TcpListener::bind(("0.0.0.0", config.http_port))
         .await
         .with_context(|| format!("binding the UPnP HTTP server to port {}", config.http_port))?;
@@ -68,13 +80,24 @@ async fn main() -> anyhow::Result<()> {
     ));
 
     info!(%address, "DLNA renderer control server listening");
+    println!(
+        "To access the web configurator use: http://localhost:{}",
+        address.port()
+    );
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-            info!("shutting down");
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => info!("shutting down"),
+                result = graceful_restart_rx.changed() => {
+                    if result.is_ok() {
+                        info!("restarting");
+                    }
+                }
+            }
         })
         .await?;
 
+    let restart_requested = *restart_rx.borrow();
     let _ = shutdown_tx.send(true);
     match tokio::time::timeout(SHUTDOWN_GRACE, ssdp).await {
         Ok(Ok(Err(error))) => error!(%error, "SSDP responder stopped"),
@@ -89,6 +112,15 @@ async fn main() -> anyhow::Result<()> {
         tokio::task::spawn_blocking(move || player_thread.join()),
     )
     .await;
+
+    if restart_requested {
+        let executable =
+            std::env::current_exe().context("locating renderer executable for restart")?;
+        std::process::Command::new(executable)
+            .args(std::env::args_os().skip(1))
+            .spawn()
+            .context("starting renderer again")?;
+    }
     Ok(())
 }
 
@@ -96,11 +128,13 @@ async fn main() -> anyhow::Result<()> {
 /// so a rename made at runtime survives restarts.
 async fn persist_friendly_name(
     mut names: watch::Receiver<String>,
-    mut config: Config,
+    config: Arc<Mutex<Config>>,
     path: PathBuf,
 ) {
     while names.changed().await.is_ok() {
-        config.friendly_name = names.borrow_and_update().clone();
+        let name = names.borrow_and_update().clone();
+        let mut config = config.lock().await;
+        config.friendly_name = name;
         match config.save(&path) {
             Ok(()) => info!(name = %config.friendly_name, "renderer name saved"),
             Err(error) => error!(%error, "could not save renderer name"),

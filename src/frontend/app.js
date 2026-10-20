@@ -1,0 +1,133 @@
+const form = document.querySelector("#settings-form");
+const nameInput = document.querySelector("#renderer-name");
+const portInput = document.querySelector("#renderer-port");
+const backendSelect = document.querySelector("#audio-backend");
+const deviceSelect = document.querySelector("#output-device");
+const deviceCount = document.querySelector("#device-count");
+const statusMessage = document.querySelector("#status");
+const saveButton = document.querySelector("#save-button");
+const restartButton = document.querySelector("#restart-button");
+let currentConfig;
+
+function showStatus(message, isError = false) {
+  statusMessage.textContent = message;
+  statusMessage.classList.toggle("error", isError);
+}
+
+async function requestJson(url, options) {
+  const response = await fetch(url, options);
+  const body = await response.json();
+  if (!response.ok) {
+    throw new Error(body.error || `Request failed (${response.status})`);
+  }
+  return body;
+}
+
+async function loadDevices(selectedDevice) {
+  const backend = backendSelect.value;
+  deviceSelect.replaceChildren(new Option("System default", ""));
+  deviceSelect.disabled = true;
+  deviceCount.textContent = "Searching for output devices...";
+
+  try {
+    const devices = await requestJson(`/api/devices?backend=${encodeURIComponent(backend)}`);
+    for (const device of devices) {
+      const suffix = device.is_default ? " (system default)" : "";
+      deviceSelect.add(new Option(`${device.name}${suffix}`, device.name));
+    }
+    if (selectedDevice && !devices.some((device) => device.name === selectedDevice)) {
+      deviceSelect.add(new Option(`${selectedDevice} (not currently available)`, selectedDevice));
+    }
+    deviceSelect.value = selectedDevice || "";
+    deviceSelect.disabled = false;
+    deviceCount.textContent = devices.length === 1
+      ? "1 output device found on this computer."
+      : `${devices.length} output devices found on this computer.`;
+  } catch (error) {
+    deviceCount.textContent = error.message;
+    showStatus("Could not load output devices.", true);
+  }
+}
+
+async function initialize() {
+  try {
+    currentConfig = await requestJson("/api/config");
+    nameInput.value = currentConfig.renderer_name;
+    portInput.value = currentConfig.renderer_port;
+    document.querySelector("#default-port").textContent = currentConfig.default_port;
+
+    backendSelect.replaceChildren(
+      ...currentConfig.available_backends.map((backend) => new Option(backend.toUpperCase(), backend)),
+    );
+    if (currentConfig.available_backends.length === 0) {
+      backendSelect.add(new Option("No audio backend available", ""));
+      backendSelect.disabled = true;
+      deviceSelect.disabled = true;
+      deviceCount.textContent = "No audio backend is available in this build.";
+    } else {
+      backendSelect.value = currentConfig.backend;
+      await loadDevices(currentConfig.output_device);
+    }
+  } catch (error) {
+    showStatus(`Could not load settings: ${error.message}`, true);
+    saveButton.disabled = true;
+  }
+}
+
+backendSelect.addEventListener("change", () => {
+  loadDevices(undefined);
+});
+
+async function saveConfig() {
+  if (!form.reportValidity()) return;
+
+  saveButton.disabled = true;
+  try {
+    currentConfig = await requestJson("/api/config", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        renderer_name: nameInput.value,
+        renderer_port: Number(portInput.value),
+        backend: backendSelect.value,
+        output_device: deviceSelect.value || null,
+      }),
+    });
+    nameInput.value = currentConfig.renderer_name;
+    return true;
+  } catch (error) {
+    showStatus(error.message, true);
+    return false;
+  }
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  showStatus("Saving...");
+  if (await saveConfig()) {
+    showStatus("Configuration saved. Restart to apply port or audio changes.");
+  }
+  saveButton.disabled = false;
+});
+
+restartButton.addEventListener("click", async () => {
+  saveButton.disabled = true;
+  restartButton.disabled = true;
+  showStatus("Saving configuration before restart...");
+  if (!(await saveConfig())) {
+    saveButton.disabled = false;
+    restartButton.disabled = false;
+    return;
+  }
+
+  showStatus("Restarting renderer...");
+  try {
+    await requestJson("/api/restart", { method: "POST" });
+  } catch (error) {
+    showStatus(error.message, true);
+    saveButton.disabled = false;
+    restartButton.disabled = false;
+  }
+});
+
+initialize();

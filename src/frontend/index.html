@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101820">
+    <title>Renderer Settings</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="page-header">
+        <div class="brand-mark" aria-hidden="true">R</div>
+        <div>
+          <p class="eyebrow">DLNA MUSIC RENDERER</p>
+          <h1>Renderer settings</h1>
+          <p class="intro">Configure how this renderer appears and where it plays audio.</p>
+        </div>
+      </header>
+
+      <form id="settings-form" class="settings-card">
+        <section class="settings-section" aria-labelledby="identity-heading">
+          <div class="section-heading">
+            <span class="step">01</span>
+            <div>
+              <h2 id="identity-heading">Renderer identity</h2>
+              <p>Choose the name and network port used by DLNA control points.</p>
+            </div>
+          </div>
+          <div class="field-grid">
+            <label class="field">
+              <span>Renderer name</span>
+              <input id="renderer-name" name="renderer_name" type="text" maxlength="63" required autocomplete="off">
+              <small>Up to 63 characters. Changes take effect immediately.</small>
+            </label>
+            <label class="field">
+              <span>Renderer port</span>
+              <input id="renderer-port" name="renderer_port" type="number" min="1" max="65535" required>
+              <small>Default: <span id="default-port">49494</span>. Port changes require a restart.</small>
+            </label>
+          </div>
+        </section>
+
+        <section class="settings-section" aria-labelledby="audio-heading">
+          <div class="section-heading">
+            <span class="step">02</span>
+            <div>
+              <h2 id="audio-heading">Audio output</h2>
+              <p>Select an available audio backend and device on this computer.</p>
+            </div>
+          </div>
+          <div class="field-grid">
+            <label class="field">
+              <span>Audio backend</span>
+              <select id="audio-backend" name="backend" required></select>
+              <small>Available options depend on this build and operating system.</small>
+            </label>
+            <label class="field">
+              <span>Output device</span>
+              <select id="output-device" name="output_device" required></select>
+              <small>Choose System default to let the operating system select a device.</small>
+            </label>
+          </div>
+          <p class="device-count" id="device-count" aria-live="polite"></p>
+        </section>
+
+        <footer class="form-footer">
+          <p class="save-note">Port and audio changes are saved to the configuration file and apply after restarting the renderer.</p>
+          <div class="form-actions">
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+            <div class="button-group">
+              <button id="save-button" type="submit">
+                <span>Save Configuration</span>
+                <span aria-hidden="true">&rarr;</span>
+              </button>
+              <button id="restart-button" class="secondary-button" type="button">
+                <span>Restart Renderer</span>
+              </button>
+            </div>
+          </div>
+        </footer>
+      </form>
+
+      <p class="footer-note">Settings are stored in a file <code>renderer.toml</code> in the same folder as the executable.</p>
+    </main>
+  </body>
+</html>
