@@ -80,6 +80,8 @@ async fn main() -> anyhow::Result<()> {
     ));
 
     info!(%address, "DLNA renderer control server listening");
+    println!("Renderer name: {}", renderer.friendly_name());
+    println!("Renderer address: http://localhost:{}", address.port());
     println!(
         "To access the web configurator use: http://localhost:{}",
         address.port()
