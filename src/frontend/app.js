@@ -9,6 +9,8 @@ const saveButton = document.querySelector("#save-button");
 const restartButton = document.querySelector("#restart-button");
 let currentConfig;
 
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
 function showStatus(message, isError = false) {
   statusMessage.textContent = message;
   statusMessage.classList.toggle("error", isError);
@@ -124,10 +126,36 @@ restartButton.addEventListener("click", async () => {
   try {
     await requestJson("/api/restart", { method: "POST" });
   } catch (error) {
-    showStatus(error.message, true);
-    saveButton.disabled = false;
-    restartButton.disabled = false;
+    showStatus(`Waiting for renderer to restart... (${error.message})`);
   }
+
+  const targetUrl = new URL(window.location.href);
+  targetUrl.port = String(currentConfig.renderer_port);
+  targetUrl.pathname = "/";
+  targetUrl.search = "";
+  targetUrl.hash = "";
+  const targetOrigin = targetUrl.origin;
+  const deadline = Date.now() + 45000;
+
+  while (Date.now() < deadline) {
+    await sleep(500);
+    try {
+      const response = await fetch(new URL("/api/config", targetUrl), {
+        cache: "no-store",
+        mode: targetOrigin === window.location.origin ? "same-origin" : "no-cors",
+      });
+      if (response.ok || response.type === "opaque") {
+        window.location.assign(targetUrl.href);
+        return;
+      }
+    } catch {
+      // The server is expected to be unreachable while its process restarts.
+    }
+  }
+
+  showStatus("The renderer has not returned yet. Refresh the page once it is running.", true);
+  saveButton.disabled = false;
+  restartButton.disabled = false;
 });
 
 initialize();

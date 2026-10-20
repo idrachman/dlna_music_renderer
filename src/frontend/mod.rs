@@ -115,13 +115,13 @@ async fn get_config(State(state): State<FrontendState>) -> Json<ConfigResponse> 
 }
 
 async fn restart(State(state): State<FrontendState>) -> ApiResult<Json<serde_json::Value>> {
-    state.restart.send(true).map_err(|error| {
-        tracing::error!(%error, "could not request application restart");
-        api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Could not restart the renderer.".to_owned(),
-        )
-    })?;
+    let restart = state.restart.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if let Err(error) = restart.send(true) {
+            tracing::error!(%error, "could not request application restart");
+        }
+    });
     Ok(Json(serde_json::json!({
         "message": "Renderer is restarting."
     })))
