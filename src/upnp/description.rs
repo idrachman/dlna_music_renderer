@@ -100,8 +100,8 @@ pub async fn device_description(State(state): State<AppState>) -> Response {
 <deviceType>{DEVICE_TYPE}</deviceType>
 <dlna:X_DLNADOC>DMR-1.50</dlna:X_DLNADOC>
 <friendlyName>{name}</friendlyName>
-<manufacturer>dlna_music_renderer</manufacturer>
-<modelDescription>FLAC and AIFF network music renderer</modelDescription>
+<manufacturer>IMD Technology Services, LLC</manufacturer>
+<modelDescription>Most Symphonia-compatible network music renderer</modelDescription>
 <modelName>dlna_music_renderer</modelName>
 <modelNumber>{version}</modelNumber>
 <UDN>uuid:{uuid}</UDN>

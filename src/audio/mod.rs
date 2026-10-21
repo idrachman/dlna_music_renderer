@@ -1,4 +1,4 @@
-//! Bit-perfect playback of FLAC and AIFF streams.
+//! Bit-perfect playback of Symphonia-supported audio streams.
 //!
 //! ```text
 //! HTTP ─▶ source ─▶ decoder ─▶ player ─▶ output ─▶ backend ─▶ DAC

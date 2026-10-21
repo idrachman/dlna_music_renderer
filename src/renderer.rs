@@ -364,13 +364,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_formats_other_than_flac_and_aiff() {
+    fn accepts_symphonia_formats_and_rejects_unsupported_formats() {
         let renderer = renderer();
         assert_eq!(
-            renderer.set_uri("http://media/song.mp3".to_owned(), String::new()),
+            renderer.set_uri("http://media/song.opus".to_owned(), String::new()),
             Err(TransportError::UnsupportedFormat)
         );
         assert_eq!(renderer.snapshot().state, TransportState::NoMedia);
+        renderer
+            .set_uri("http://media/song.mp3".to_owned(), String::new())
+            .unwrap();
+        renderer
+            .set_uri("http://media/song.mp4".to_owned(), String::new())
+            .unwrap();
         renderer
             .set_uri("http://media/song.aiff".to_owned(), String::new())
             .unwrap();

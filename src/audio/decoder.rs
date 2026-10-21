@@ -1,8 +1,14 @@
-//! FLAC / AIFF decoding to MSB-aligned interleaved `i32` samples.
+//! Symphonia audio decoding to MSB-aligned interleaved `i32` samples.
 
 use anyhow::{Context, anyhow, bail};
 use symphonia::core::{
-    codecs::{CodecParameters, audio::AudioDecoder, audio::AudioDecoderOptions},
+    codecs::{
+        CodecParameters,
+        audio::{
+            AudioCodecId, AudioDecoder, AudioDecoderOptions,
+            well_known::{CODEC_ID_AAC, CODEC_ID_MP3, CODEC_ID_VORBIS},
+        },
+    },
     errors::Error as SymphoniaError,
     formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType, probe::Hint},
     io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions},
@@ -12,6 +18,17 @@ use symphonia::core::{
 use tracing::warn;
 
 use super::format::StreamFormat;
+
+const DEFAULT_DECODED_BITS_PER_SAMPLE: u16 = 24;
+
+fn decoded_bits_per_sample(codec: AudioCodecId, bits_per_sample: Option<u32>) -> u16 {
+    match codec {
+        CODEC_ID_AAC | CODEC_ID_MP3 | CODEC_ID_VORBIS => DEFAULT_DECODED_BITS_PER_SAMPLE,
+        _ => bits_per_sample
+            .and_then(|bits| u16::try_from(bits).ok())
+            .unwrap_or(DEFAULT_DECODED_BITS_PER_SAMPLE),
+    }
+}
 
 pub struct TrackDecoder {
     reader: Box<dyn FormatReader>,
@@ -28,8 +45,8 @@ pub struct TrackDecoder {
 impl TrackDecoder {
     /// Probes the container and prepares a decoder for its first audio track.
     ///
-    /// Only FLAC and AIFF demuxers and the FLAC / PCM codecs are compiled
-    /// in (see Cargo.toml), so anything else fails here.
+    /// Symphonia's supported codecs and container formats are compiled in
+    /// (see Cargo.toml), so unsupported streams fail here.
     pub fn open(
         source: Box<dyn MediaSource>,
         mime_type: Option<&str>,
@@ -51,7 +68,7 @@ impl TrackDecoder {
                 FormatOptions::default(),
                 MetadataOptions::default(),
             )
-            .context("not a FLAC or AIFF stream")?;
+            .context("probing the audio stream")?;
 
         let track = reader
             .default_track(TrackType::Audio)
@@ -67,7 +84,9 @@ impl TrackDecoder {
             .as_ref()
             .map(|channels| channels.count())
             .ok_or_else(|| anyhow!("the stream does not declare a channel layout"))?;
-        let bits_per_sample = params.bits_per_sample.unwrap_or(32);
+        // These codecs decode to f32, so use its 24-bit mantissa precision
+        // instead of a container's sample-size field, which may be 32.
+        let bits_per_sample = decoded_bits_per_sample(params.codec, params.bits_per_sample);
         let duration_seconds = track
             .num_frames
             .map(|frames| frames / u64::from(sample_rate));
@@ -84,7 +103,7 @@ impl TrackDecoder {
             format: StreamFormat {
                 sample_rate,
                 channels: u16::try_from(channels).context("too many channels")?,
-                bits_per_sample: u16::try_from(bits_per_sample).unwrap_or(32),
+                bits_per_sample,
             },
             duration_seconds,
             samples: Vec::new(),
@@ -165,8 +184,8 @@ impl TrackDecoder {
             )
             .context("seeking")?;
         self.decoder.reset();
-        // FLAC and AIFF timestamps count frames, so the difference is the
-        // number of frames to discard before the target.
+        // Symphonia timestamps count frames, so the difference is the number
+        // of frames to discard before the target.
         self.skip_frames =
             u64::try_from(seeked.required_ts.get() - seeked.actual_ts.get()).unwrap_or(0);
         Ok(seconds)
@@ -183,7 +202,8 @@ fn extension_of(uri: &str) -> Option<&str> {
 mod tests {
     use std::io::Cursor;
 
-    use super::TrackDecoder;
+    use super::{TrackDecoder, decoded_bits_per_sample};
+    use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_FLAC, CODEC_ID_MP3};
 
     /// Builds a minimal AIFF file: 16-bit stereo PCM.
     fn aiff(sample_rate: u16, frames: &[[i16; 2]]) -> Vec<u8> {
@@ -240,5 +260,14 @@ mod tests {
             .map(|&sample| i32::from(sample) << 16)
             .collect();
         assert_eq!(decoded, expected);
+    }
+
+    #[test]
+    fn uses_decoded_precision_for_float_codecs_and_preserves_lossless_depth() {
+        assert_eq!(decoded_bits_per_sample(CODEC_ID_MP3, None), 24);
+        assert_eq!(decoded_bits_per_sample(CODEC_ID_MP3, Some(32)), 24);
+        assert_eq!(decoded_bits_per_sample(CODEC_ID_AAC, Some(32)), 24);
+        assert_eq!(decoded_bits_per_sample(CODEC_ID_FLAC, Some(24)), 24);
+        assert_eq!(decoded_bits_per_sample(CODEC_ID_FLAC, Some(32)), 32);
     }
 }

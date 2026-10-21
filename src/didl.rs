@@ -5,10 +5,29 @@ use quick_xml::{Reader, events::Event};
 use crate::xml;
 
 /// MIME types advertised in `SinkProtocolInfo` and accepted by `SetAVTransportURI`.
-pub const SUPPORTED_MIME_TYPES: &[&str] =
-    &["audio/flac", "audio/x-flac", "audio/aiff", "audio/x-aiff"];
+pub const SUPPORTED_MIME_TYPES: &[&str] = &[
+    "audio/aiff",
+    "audio/flac",
+    "audio/mp3",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/ogg",
+    "audio/vorbis",
+    "audio/wav",
+    "audio/wave",
+    "audio/vnd.wave",
+    "audio/x-aiff",
+    "audio/x-flac",
+    "audio/x-m4a",
+    "audio/x-wav",
+    "application/ogg",
+    "video/mp4",
+];
 
-const SUPPORTED_EXTENSIONS: &[&str] = &["flac", "aif", "aiff", "aifc"];
+const SUPPORTED_EXTENSIONS: &[&str] = &[
+    "aif", "aiff", "aifc", "flac", "m4a", "m4b", "m4p", "m4v", "mp3", "mp4", "oga", "ogg", "wav",
+    "wave",
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrackMetadata {
@@ -249,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn format_check_prefers_metadata_then_extension() {
+    fn format_check_accepts_supported_mime_types_and_extensions() {
         let meta = parse(SAMPLE).unwrap();
         assert_eq!(
             check_format("http://server/x", Some(&meta)),
@@ -261,6 +280,22 @@ mod tests {
         );
         assert_eq!(
             check_format("http://s/a.mp3?x=1", None),
+            FormatCheck::Supported
+        );
+        assert_eq!(check_format("http://s/a.mp4", None), FormatCheck::Supported);
+        assert_eq!(check_format("http://s/a.m4a", None), FormatCheck::Supported);
+        assert_eq!(check_format("http://s/a.oga", None), FormatCheck::Supported);
+        assert_eq!(check_format("http://s/a.wav", None), FormatCheck::Supported);
+        assert_eq!(
+            check_format("http://s/a.aac", None),
+            FormatCheck::Unsupported
+        );
+        assert_eq!(
+            check_format("http://s/a.opus", None),
+            FormatCheck::Unsupported
+        );
+        assert_eq!(
+            check_format("http://s/a.caf", None),
             FormatCheck::Unsupported
         );
         assert_eq!(
@@ -278,7 +313,7 @@ mod tests {
         };
         assert_eq!(
             check_format("http://s/a", Some(&mp3)),
-            FormatCheck::Unsupported
+            FormatCheck::Supported
         );
     }
 
