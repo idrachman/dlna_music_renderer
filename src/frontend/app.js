@@ -7,6 +7,8 @@ const deviceCount = document.querySelector("#device-count");
 const statusMessage = document.querySelector("#status");
 const saveButton = document.querySelector("#save-button");
 const restartButton = document.querySelector("#restart-button");
+const versionLabel = document.querySelector("#app-version");
+const supportedFormats = document.querySelector("#supported-formats");
 let currentConfig;
 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -54,6 +56,14 @@ async function loadDevices(selectedDevice) {
 async function initialize() {
   try {
     currentConfig = await requestJson("/api/config");
+    versionLabel.textContent = currentConfig.version;
+    supportedFormats.replaceChildren(
+      ...currentConfig.supported_formats.map((format) => {
+        const item = document.createElement("li");
+        item.textContent = format;
+        return item;
+      }),
+    );
     nameInput.value = currentConfig.renderer_name;
     portInput.value = currentConfig.renderer_port;
     document.querySelector("#default-port").textContent = currentConfig.default_port;

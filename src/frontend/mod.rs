@@ -30,6 +30,8 @@ struct FrontendState {
 
 #[derive(Serialize)]
 struct ConfigResponse {
+    version: &'static str,
+    supported_formats: Vec<String>,
     renderer_name: String,
     renderer_port: u16,
     default_port: u16,
@@ -101,7 +103,16 @@ async fn script() -> ([(&'static str, &'static str); 1], &'static str) {
 
 async fn get_config(State(state): State<FrontendState>) -> Json<ConfigResponse> {
     let config = state.config.lock().await;
-    Json(ConfigResponse {
+    Json(config_response(&config))
+}
+
+fn config_response(config: &Config) -> ConfigResponse {
+    ConfigResponse {
+        version: env!("CARGO_PKG_VERSION"),
+        supported_formats: audio::SUPPORTED_FORMATS
+            .iter()
+            .map(|format| (*format).to_owned())
+            .collect(),
         renderer_name: config.friendly_name.clone(),
         renderer_port: config.http_port,
         default_port: DEFAULT_HTTP_PORT,
@@ -111,7 +122,7 @@ async fn get_config(State(state): State<FrontendState>) -> Json<ConfigResponse> 
             .into_iter()
             .map(|backend| backend.config_name().to_owned())
             .collect(),
-    })
+    }
 }
 
 async fn restart(State(state): State<FrontendState>) -> ApiResult<Json<serde_json::Value>> {
@@ -192,17 +203,7 @@ async fn update_config(
         .set_friendly_name(&renderer_name)
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
 
-    Ok(Json(ConfigResponse {
-        renderer_name,
-        renderer_port: config.http_port,
-        default_port: DEFAULT_HTTP_PORT,
-        backend: config.audio.backend.config_name().to_owned(),
-        output_device: config.audio.output_device.clone(),
-        available_backends: audio::available_backends()
-            .into_iter()
-            .map(|backend| backend.config_name().to_owned())
-            .collect(),
-    }))
+    Ok(Json(config_response(&config)))
 }
 
 async fn devices_for_backend(backend: AudioBackend) -> ApiResult<Vec<DeviceInfo>> {

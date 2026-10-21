@@ -13,7 +13,10 @@
       <header class="page-header">
         <div class="brand-mark" aria-hidden="true">R</div>
         <div>
-          <p class="eyebrow">DLNA MUSIC RENDERER</p>
+          <div class="brand-line">
+            <p class="eyebrow">DLNA MUSIC RENDERER</p>
+            <p class="app-version">Version: <span id="app-version">...</span></p>
+          </div>
           <h1>Renderer settings</h1>
           <p class="intro">Configure how this renderer appears and where it plays audio.</p>
         </div>
@@ -65,6 +68,17 @@
           <p class="device-count" id="device-count" aria-live="polite"></p>
         </section>
 
+        <section class="settings-section" aria-labelledby="formats-heading">
+          <div class="section-heading">
+            <span class="step">03</span>
+            <div>
+              <h2 id="formats-heading">Supported Formats/Codecs</h2>
+              <p>Formats and codecs available in this build.</p>
+            </div>
+          </div>
+          <ul id="supported-formats" class="format-list"></ul>
+        </section>
+
         <footer class="form-footer">
           <p class="save-note">Port and audio changes are saved to the configuration file and apply after restarting the renderer.</p>
           <div class="form-actions">
@@ -78,6 +92,7 @@
                 <span>Restart Renderer</span>
               </button>
             </div>
+            <p class="copyright">Copyright 2026 IMD Technology Services, LLC</p>
           </div>
         </footer>
       </form>

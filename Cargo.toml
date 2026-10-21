@@ -3,9 +3,13 @@ name = "dlna_music_renderer"
 version = "0.1.0"
 edition = "2024"
 
+[package.metadata]
+copyright = "Copyright 2026 IMD Technology Services, LLC"
+
 [features]
-# ASIO output on Windows. Building it needs LLVM (libclang) and the Steinberg
-# ASIO SDK; see cpal's documentation for CPAL_ASIO_DIR / LIBCLANG_PATH.
+# ASIO is included by default on Windows. Building it needs LLVM (libclang)
+# and the Steinberg ASIO SDK; see cpal's documentation for CPAL_ASIO_DIR / LIBCLANG_PATH.
+default = ["asio"]
 asio = ["dep:cpal"]
 
 [dependencies]

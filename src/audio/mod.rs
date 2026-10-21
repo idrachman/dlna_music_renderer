@@ -21,5 +21,16 @@ mod source;
 #[cfg(windows)]
 mod windows;
 
+pub const SUPPORTED_FORMATS: &[&str] = &[
+    "FLAC",
+    "AIFF",
+    "PCM",
+    "MP3",
+    "MP4 (AAC-LC, ALAC)",
+    "WAV",
+    "Vorbis",
+    "OGG",
+];
+
 pub use output::{DeviceInfo, available_backends, list_devices};
 pub use player::{Command, PlayerHandle, channel, spawn};
