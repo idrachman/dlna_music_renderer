@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use tracing::{error, info};
 
 use super::{
@@ -23,6 +23,47 @@ use crate::{config::AudioConfig, renderer::Renderer};
 
 /// How often the playback position is reported while playing.
 const POSITION_INTERVAL: Duration = Duration::from_millis(250);
+const MAX_SUPPORTED_CHANNELS: u16 = 2;
+
+fn ensure_supported_channels(format: StreamFormat) -> anyhow::Result<()> {
+    if format.channels > MAX_SUPPORTED_CHANNELS {
+        bail!(
+            "unsupported channel count: {} channels; at most {} channels are supported",
+            format.channels,
+            MAX_SUPPORTED_CHANNELS
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_supported_channels;
+    use crate::audio::format::StreamFormat;
+
+    #[test]
+    fn rejects_streams_with_more_than_two_channels() {
+        let format = StreamFormat {
+            sample_rate: 44_100,
+            channels: 6,
+            bits_per_sample: 24,
+        };
+        let error = ensure_supported_channels(format).unwrap_err();
+        assert!(error.to_string().contains("unsupported channel count: 6"));
+    }
+
+    #[test]
+    fn allows_mono_and_stereo_streams() {
+        for channels in [1, 2] {
+            ensure_supported_channels(StreamFormat {
+                sample_rate: 44_100,
+                channels,
+                bits_per_sample: 24,
+            })
+            .unwrap();
+        }
+    }
+}
 
 #[derive(Debug)]
 pub enum Command {
@@ -249,6 +290,7 @@ impl Player {
             0
         };
         let format = decoder.format();
+        ensure_supported_channels(format)?;
         let output = output::open(&self.config, format).context("opening the audio device")?;
         info!(uri = %track.uri, output = output.description(), "playing");
         Ok(Playback {
