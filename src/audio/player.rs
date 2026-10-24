@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use super::{
     decoder::TrackDecoder,
@@ -24,6 +24,10 @@ use crate::{config::AudioConfig, renderer::Renderer};
 /// How often the playback position is reported while playing.
 const POSITION_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_SUPPORTED_CHANNELS: u16 = 2;
+/// The next track is opened this long before the current one ends: early
+/// enough to be buffered and probed in time, late enough not to hold a
+/// second connection open for the whole track.
+const PRELOAD_LEAD_SECONDS: u64 = 30;
 
 fn ensure_supported_channels(format: StreamFormat) -> anyhow::Result<()> {
     if format.channels > MAX_SUPPORTED_CHANNELS {
@@ -67,12 +71,19 @@ mod tests {
 
 #[derive(Debug)]
 pub enum Command {
-    /// A new track was set. Stops whatever is playing.
+    /// A new track was set. Stops whatever is playing and forgets the next track.
     Load {
         session: u64,
         uri: String,
         mime_type: Option<String>,
     },
+    /// The track to play when the current one ends, replacing any earlier one.
+    LoadNext {
+        session: u64,
+        uri: String,
+        mime_type: Option<String>,
+    },
+    ClearNext,
     Play,
     Pause,
     Stop,
@@ -150,10 +161,64 @@ struct Playback {
     pending_offset: usize,
 }
 
+impl Playback {
+    /// Whether the end of the track is close enough to open the next one.
+    /// Always true when the length is unknown.
+    fn near_end(&self) -> bool {
+        let Some(duration) = self.decoder.duration_seconds() else {
+            return true;
+        };
+        let played = self.origin_seconds + self.frames_written / u64::from(self.format.sample_rate);
+        played + PRELOAD_LEAD_SECONDS >= duration
+    }
+}
+
+/// The track queued to follow the current one.
+struct NextTrack {
+    track: Track,
+    preload: Preload,
+}
+
+/// The next track, opened ahead of time on another thread so that switching
+/// to it never keeps the device waiting on the network.
+enum Preload {
+    NotStarted,
+    Opening(mpsc::Receiver<anyhow::Result<TrackDecoder>>),
+    Ready(TrackDecoder),
+    Failed,
+}
+
+impl Preload {
+    fn start(track: &Track) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        let uri = track.uri.clone();
+        let mime_type = track.mime_type.clone();
+        let spawned = thread::Builder::new()
+            .name("preload".into())
+            .spawn(move || {
+                // The receiver is gone if the next track changed meanwhile.
+                let _ = sender.send(open_decoder(&uri, mime_type.as_deref()));
+            });
+        match spawned {
+            Ok(_) => Self::Opening(receiver),
+            Err(error) => {
+                warn!(%error, "could not start opening the next track");
+                Self::Failed
+            }
+        }
+    }
+}
+
+fn open_decoder(uri: &str, mime_type: Option<&str>) -> anyhow::Result<TrackDecoder> {
+    let source = HttpSource::open(uri)?;
+    TrackDecoder::open(Box::new(source), mime_type, uri)
+}
+
 struct Player {
     config: AudioConfig,
     renderer: Arc<Renderer>,
     track: Option<Track>,
+    next: Option<NextTrack>,
     playback: Option<Playback>,
     state: State,
     /// Where the next Play starts, set by a Seek while stopped.
@@ -167,6 +232,7 @@ impl Player {
             config,
             renderer,
             track: None,
+            next: None,
             playback: None,
             state: State::Stopped,
             start_at_seconds: 0,
@@ -211,12 +277,28 @@ impl Player {
                 mime_type,
             } => {
                 self.close();
+                self.next = None;
                 self.track = Some(Track {
                     session,
                     uri,
                     mime_type,
                 });
             }
+            Command::LoadNext {
+                session,
+                uri,
+                mime_type,
+            } => {
+                self.next = Some(NextTrack {
+                    track: Track {
+                        session,
+                        uri,
+                        mime_type,
+                    },
+                    preload: Preload::NotStarted,
+                });
+            }
+            Command::ClearNext => self.next = None,
             Command::Play => match self.state {
                 State::Playing => {}
                 State::Paused => match self.playback.as_mut() {
@@ -265,24 +347,27 @@ impl Player {
     fn start(&mut self) {
         let Some(track) = &self.track else { return };
         let session = track.session;
-        match self.open(track) {
+        match open_decoder(&track.uri, track.mime_type.as_deref()) {
+            Ok(decoder) => self.begin(session, decoder),
+            Err(error) => self.track_failed(session, &error),
+        }
+    }
+
+    /// Opens the output device for the current track's `decoder` and starts playing.
+    fn begin(&mut self, session: u64, decoder: TrackDecoder) {
+        match self.open_output(session, decoder) {
             Ok(playback) => {
                 self.playback = Some(playback);
                 self.state = State::Playing;
                 self.last_report = Instant::now();
             }
-            Err(error) => {
-                self.track_failed(session, &error);
-            }
+            Err(error) => self.track_failed(session, &error),
         }
     }
 
-    fn open(&self, track: &Track) -> anyhow::Result<Playback> {
-        let source = HttpSource::open(&track.uri)?;
-        let mut decoder =
-            TrackDecoder::open(Box::new(source), track.mime_type.as_deref(), &track.uri)?;
+    fn open_output(&self, session: u64, mut decoder: TrackDecoder) -> anyhow::Result<Playback> {
         if let Some(duration) = decoder.duration_seconds() {
-            self.renderer.report_duration(track.session, duration);
+            self.renderer.report_duration(session, duration);
         }
         let origin_seconds = if self.start_at_seconds > 0 {
             decoder.seek(self.start_at_seconds)?
@@ -292,7 +377,8 @@ impl Player {
         let format = decoder.format();
         ensure_supported_channels(format)?;
         let output = output::open(&self.config, format).context("opening the audio device")?;
-        info!(uri = %track.uri, output = output.description(), "playing");
+        let uri = self.track.as_ref().map_or("", |track| track.uri.as_str());
+        info!(%uri, output = output.description(), "playing");
         Ok(Playback {
             decoder,
             output,
@@ -318,7 +404,7 @@ impl Player {
                     playback.pending.extend_from_slice(block);
                     playback.pending_offset = 0;
                 }
-                Ok(None) => return self.finish(),
+                Ok(None) => return self.advance(),
                 Err(error) => return self.fail(error),
             }
         }
@@ -341,6 +427,91 @@ impl Player {
                 .saturating_sub(playback.output.delay_frames());
             let seconds = playback.origin_seconds + heard / u64::from(playback.format.sample_rate);
             self.renderer.report_position(self.session(), seconds);
+        }
+
+        self.preload_next();
+    }
+
+    /// Starts opening the next track once the current one nears its end,
+    /// and collects the result when it is ready.
+    fn preload_next(&mut self) {
+        let Some(next) = self.next.as_mut() else {
+            return;
+        };
+        let update = match &next.preload {
+            Preload::NotStarted => self
+                .playback
+                .as_ref()
+                .filter(|playback| playback.near_end())
+                .map(|_| Preload::start(&next.track)),
+            Preload::Opening(receiver) => match receiver.try_recv() {
+                Ok(Ok(decoder)) => Some(Preload::Ready(decoder)),
+                Ok(Err(error)) => {
+                    warn!("could not open the next track ahead of time: {error:#}");
+                    Some(Preload::Failed)
+                }
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Preload::Failed),
+            },
+            Preload::Ready(_) | Preload::Failed => None,
+        };
+        if let Some(preload) = update {
+            next.preload = preload;
+        }
+    }
+
+    /// The current track's audio has all been queued. Carries on into the
+    /// next track if one is set, otherwise finishes.
+    fn advance(&mut self) {
+        let Some(next) = self.next.take() else {
+            return self.finish();
+        };
+        let decoder = match next.preload {
+            Preload::Ready(decoder) => Some(decoder),
+            // Waiting for it is still quicker than starting again.
+            Preload::Opening(receiver) => match receiver.recv() {
+                Ok(Ok(decoder)) => Some(decoder),
+                Ok(Err(error)) => {
+                    warn!("could not open the next track ahead of time: {error:#}");
+                    None
+                }
+                Err(_) => None,
+            },
+            Preload::NotStarted | Preload::Failed => None,
+        };
+        let session = next.track.session;
+        self.track = Some(next.track);
+        self.start_at_seconds = 0;
+        self.renderer.report_next_track_started(session);
+
+        match (decoder, self.playback.as_mut()) {
+            (Some(decoder), Some(playback)) if decoder.format() == playback.format => {
+                // Same format: the device keeps running and the new track's
+                // first sample follows the old track's last one.
+                if let Some(duration) = decoder.duration_seconds() {
+                    self.renderer.report_duration(session, duration);
+                }
+                playback.decoder = decoder;
+                playback.origin_seconds = 0;
+                // The old track's tail still in the device counts against
+                // this, so the position stays at 0 until it has played.
+                playback.frames_written = 0;
+                let uri = self.track.as_ref().map_or("", |track| track.uri.as_str());
+                info!(%uri, "playing gaplessly");
+            }
+            (decoder, _) => {
+                // A new format needs the device reopened, so the old track
+                // plays out first; this is the only gap.
+                if let Some(mut playback) = self.playback.take()
+                    && let Err(error) = playback.output.drain()
+                {
+                    error!(%error, "audio device failed while finishing the track");
+                }
+                match decoder {
+                    Some(decoder) => self.begin(session, decoder),
+                    None => self.start(),
+                }
+            }
         }
     }
 
@@ -370,10 +541,14 @@ impl Player {
     }
 
     /// Stops playback and releases the device, so other applications can
-    /// use it while nothing is playing.
+    /// use it while nothing is playing. A preloaded next track is dropped
+    /// too, closing its connection; it is opened again when needed.
     fn close(&mut self) {
         if let Some(mut playback) = self.playback.take() {
             let _ = playback.output.flush();
+        }
+        if let Some(next) = self.next.as_mut() {
+            next.preload = Preload::NotStarted;
         }
         self.state = State::Stopped;
         self.start_at_seconds = 0;

@@ -28,6 +28,14 @@ pub const ACTIONS: &[ActionSpec] = &[
         ],
     },
     ActionSpec {
+        name: "SetNextAVTransportURI",
+        args: &[
+            IID,
+            ("NextURI", In, "NextAVTransportURI"),
+            ("NextURIMetaData", In, "NextAVTransportURIMetaData"),
+        ],
+    },
+    ActionSpec {
         name: "GetMediaInfo",
         args: &[
             IID,
@@ -183,6 +191,15 @@ pub fn invoke(
             renderer.set_uri(uri, metadata)?;
             Ok(none)
         }
+        "SetNextAVTransportURI" => {
+            let uri = request.arg("NextURI")?.trim().to_owned();
+            let metadata = request
+                .arg("NextURIMetaData")
+                .unwrap_or_default()
+                .to_owned();
+            renderer.set_next_uri(uri, metadata)?;
+            Ok(none)
+        }
         "GetMediaInfo" => {
             let s = renderer.snapshot();
             Ok(vec![
@@ -190,8 +207,8 @@ pub fn invoke(
                 ("MediaDuration", duration(&s)),
                 ("CurrentURI", s.uri.clone()),
                 ("CurrentURIMetaData", s.metadata.clone()),
-                ("NextURI", String::new()),
-                ("NextURIMetaData", String::new()),
+                ("NextURI", s.next_uri.clone()),
+                ("NextURIMetaData", s.next_metadata.clone()),
                 ("PlayMedium", play_medium(&s).to_owned()),
                 ("RecordMedium", NOT_IMPLEMENTED.to_owned()),
                 ("WriteStatus", NOT_IMPLEMENTED.to_owned()),
@@ -314,6 +331,8 @@ pub fn last_change_values(s: &TransportSnapshot) -> Vec<EventVar> {
         EventVar::new("AVTransportURIMetaData", s.metadata.clone()),
         EventVar::new("CurrentTrackURI", s.uri.clone()),
         EventVar::new("CurrentTrackMetaData", s.metadata.clone()),
+        EventVar::new("NextAVTransportURI", s.next_uri.clone()),
+        EventVar::new("NextAVTransportURIMetaData", s.next_metadata.clone()),
         EventVar::new("CurrentTransportActions", transport_actions(s)),
     ]
 }

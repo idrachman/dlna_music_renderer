@@ -57,12 +57,33 @@ pub struct TransportSnapshot {
     /// Length reported by the decoder, used when the metadata has none.
     pub decoded_duration_seconds: Option<u64>,
     pub position_seconds: u64,
+    /// The track to follow the current one (`SetNextAVTransportURI`), played
+    /// gaplessly when its format matches. Empty when none is set.
+    pub next_uri: String,
+    pub next_metadata: String,
+    next_track: Option<TrackMetadata>,
     /// Identifies the current `SetAVTransportURI`, so late reports from the
     /// player about a previous track are ignored.
     session: u64,
+    /// The session the next track will have once it starts playing.
+    next_session: u64,
+    /// The last session number handed out, current or next.
+    sessions_issued: u64,
 }
 
 impl TransportSnapshot {
+    fn issue_session(&mut self) -> u64 {
+        self.sessions_issued += 1;
+        self.sessions_issued
+    }
+
+    fn clear_next(&mut self) {
+        self.next_uri.clear();
+        self.next_metadata.clear();
+        self.next_track = None;
+        self.next_session = 0;
+    }
+
     pub fn duration_seconds(&self) -> Option<u64> {
         self.track
             .as_ref()
@@ -80,9 +101,12 @@ impl TransportSnapshot {
     }
 
     fn mime_type(&self) -> Option<String> {
-        let track = self.track.as_ref()?;
-        Some(track.resource_for(&self.uri)?.mime_type()?.to_owned())
+        mime_type_of(self.track.as_ref(), &self.uri)
     }
+}
+
+fn mime_type_of(track: Option<&TrackMetadata>, uri: &str) -> Option<String> {
+    Some(track?.resource_for(uri)?.mime_type()?.to_owned())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,7 +181,12 @@ impl Renderer {
                 track: None,
                 decoded_duration_seconds: None,
                 position_seconds: 0,
+                next_uri: String::new(),
+                next_metadata: String::new(),
+                next_track: None,
                 session: 0,
+                next_session: 0,
+                sessions_issued: 0,
             }),
             player,
         }
@@ -221,7 +250,10 @@ impl Renderer {
             state.decoded_duration_seconds = None;
             state.position_seconds = 0;
             state.status = TransportStatus::Ok;
-            state.session += 1;
+            state.session = state.issue_session();
+            // A new current track starts a new sequence; the control point
+            // sends the track to follow it afterwards.
+            state.clear_next();
             state.state = if state.uri.is_empty() {
                 TransportState::NoMedia
             } else {
@@ -231,6 +263,33 @@ impl Renderer {
                 session: state.session,
                 uri: state.uri.clone(),
                 mime_type: state.mime_type(),
+            })
+        })?;
+        self.player.send(command);
+        Ok(())
+    }
+
+    /// Sets the track to play when the current one ends. An empty `uri`
+    /// clears it.
+    pub fn set_next_uri(&self, uri: String, metadata: String) -> Result<(), TransportError> {
+        let track = didl::parse(&metadata);
+        if !uri.is_empty() && didl::check_format(&uri, track.as_ref()) == FormatCheck::Unsupported {
+            return Err(TransportError::UnsupportedFormat);
+        }
+        let command = self.update(|state| {
+            if uri.is_empty() {
+                state.clear_next();
+                return Ok(Command::ClearNext);
+            }
+            let mime_type = mime_type_of(track.as_ref(), &uri);
+            state.next_session = state.issue_session();
+            state.next_uri = uri;
+            state.next_metadata = metadata;
+            state.next_track = track;
+            Ok(Command::LoadNext {
+                session: state.next_session,
+                uri: state.next_uri.clone(),
+                mime_type,
             })
         })?;
         self.player.send(command);
@@ -323,6 +382,26 @@ impl Renderer {
         self.report(session, |state| {
             state.state = TransportState::Stopped;
             state.position_seconds = 0;
+        });
+    }
+
+    /// The player moved on to the next track, whose session is `session`.
+    /// It becomes the current track; control points watch for the change of
+    /// `CurrentTrackURI` to send the one after it.
+    pub fn report_next_track_started(&self, session: u64) {
+        let _ = self.update(|state| {
+            if state.next_session != session || state.next_uri.is_empty() {
+                return Ok(());
+            }
+            state.uri = std::mem::take(&mut state.next_uri);
+            state.metadata = std::mem::take(&mut state.next_metadata);
+            state.track = state.next_track.take();
+            state.session = session;
+            state.clear_next();
+            state.decoded_duration_seconds = None;
+            state.position_seconds = 0;
+            state.status = TransportStatus::Ok;
+            Ok(())
         });
     }
 
@@ -437,6 +516,85 @@ mod tests {
         let snapshot = renderer.snapshot();
         assert_eq!(snapshot.state, TransportState::Stopped);
         assert_eq!(snapshot.status, TransportStatus::ErrorOccurred);
+    }
+
+    #[test]
+    fn next_track_becomes_current_when_the_player_reaches_it() {
+        let (player, inbox) = audio::channel();
+        let renderer = Renderer::new("test".to_owned(), "Test".to_owned(), player);
+        renderer
+            .set_uri("http://media/a.flac".to_owned(), String::new())
+            .unwrap();
+        renderer.play().unwrap();
+        renderer
+            .set_next_uri("http://media/b.flac".to_owned(), String::new())
+            .unwrap();
+        assert_eq!(renderer.snapshot().next_uri, "http://media/b.flac");
+
+        let _ = inbox.try_recv(); // Load
+        let _ = inbox.try_recv(); // Play
+        let next_session = match inbox.try_recv() {
+            Ok(Command::LoadNext { session, uri, .. }) => {
+                assert_eq!(uri, "http://media/b.flac");
+                session
+            }
+            other => panic!("expected LoadNext, got {other:?}"),
+        };
+
+        renderer.report_position(1, 200);
+        renderer.report_next_track_started(next_session);
+        let snapshot = renderer.snapshot();
+        assert_eq!(snapshot.uri, "http://media/b.flac");
+        assert_eq!(snapshot.next_uri, "");
+        assert_eq!(snapshot.state, TransportState::Playing);
+        assert_eq!(snapshot.position_seconds, 0);
+
+        // Reports now belong to the new track; the old one's are stale.
+        renderer.report_position(1, 300);
+        assert_eq!(renderer.snapshot().position_seconds, 0);
+        renderer.report_position(next_session, 5);
+        assert_eq!(renderer.snapshot().position_seconds, 5);
+    }
+
+    #[test]
+    fn setting_the_current_track_clears_the_next_one() {
+        let renderer = renderer();
+        renderer
+            .set_uri("http://media/a.flac".to_owned(), String::new())
+            .unwrap();
+        renderer
+            .set_next_uri("http://media/b.flac".to_owned(), String::new())
+            .unwrap();
+        renderer
+            .set_uri("http://media/c.flac".to_owned(), String::new())
+            .unwrap();
+        assert_eq!(renderer.snapshot().next_uri, "");
+
+        // A switch to the discarded next track is ignored.
+        renderer.report_next_track_started(2);
+        assert_eq!(renderer.snapshot().uri, "http://media/c.flac");
+    }
+
+    #[test]
+    fn next_track_can_be_cleared_and_must_be_playable() {
+        let (player, inbox) = audio::channel();
+        let renderer = Renderer::new("test".to_owned(), "Test".to_owned(), player);
+        renderer
+            .set_uri("http://media/a.flac".to_owned(), String::new())
+            .unwrap();
+        assert_eq!(
+            renderer.set_next_uri("http://media/b.opus".to_owned(), String::new()),
+            Err(TransportError::UnsupportedFormat)
+        );
+        renderer
+            .set_next_uri("http://media/b.flac".to_owned(), String::new())
+            .unwrap();
+        renderer.set_next_uri(String::new(), String::new()).unwrap();
+        assert_eq!(renderer.snapshot().next_uri, "");
+
+        let _ = inbox.try_recv(); // Load
+        assert!(matches!(inbox.try_recv(), Ok(Command::LoadNext { .. })));
+        assert!(matches!(inbox.try_recv(), Ok(Command::ClearNext)));
     }
 
     #[test]
