@@ -31,7 +31,7 @@ async fn main() -> anyhow::Result<()> {
 
     tracing_subscriber::fmt().with_target(false).init();
 
-    let config_path = Config::default_path();
+    let config_path = Config::default_path()?;
     let config = Config::load_or_create(&config_path)?;
     let shared_config = Arc::new(Mutex::new(config.clone()));
     info!(name = %config.friendly_name, uuid = %config.uuid, settings = %config_path.display(), "starting renderer");

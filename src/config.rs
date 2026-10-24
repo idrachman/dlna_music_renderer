@@ -13,6 +13,7 @@ use crate::renderer::validate_friendly_name;
 
 /// Environment variable that overrides where the settings file lives.
 const CONFIG_PATH_ENV: &str = "DLNA_RENDERER_TOML_CONFIG_FILE_PATH";
+const DEFAULT_CONFIG_DIR: &str = "dlna_music_renderer";
 const DEFAULT_CONFIG_FILE: &str = "renderer.toml";
 
 pub const DEFAULT_FRIENDLY_NAME: &str = "Default Rust DLNA Renderer";
@@ -95,17 +96,16 @@ pub struct AudioConfig {
 }
 
 impl Config {
-    /// `renderer.toml` next to the executable, so the same file is used no
-    /// matter which directory the program is started from. The folder must be
-    /// writable, since renames made at runtime are saved there.
-    pub fn default_path() -> PathBuf {
+    /// `dlna_music_renderer\renderer.toml` in the per-user settings folder,
+    /// unless overridden by `DLNA_RENDERER_TOML_CONFIG_FILE_PATH`. The folder
+    /// must be writable, since renames made at runtime are saved there.
+    pub fn default_path() -> anyhow::Result<PathBuf> {
         if let Some(path) = std::env::var_os(CONFIG_PATH_ENV) {
-            return PathBuf::from(path);
+            return Ok(PathBuf::from(path));
         }
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join(DEFAULT_CONFIG_FILE)))
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_FILE))
+        Ok(user_config_dir()?
+            .join(DEFAULT_CONFIG_DIR)
+            .join(DEFAULT_CONFIG_FILE))
     }
 
     /// Loads the settings file, creating it with defaults when it is missing
@@ -153,8 +153,36 @@ impl Config {
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         let text = toml::to_string_pretty(self).context("serialising renderer settings")?;
+        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
         fs::write(path, text).with_context(|| format!("writing {}", path.display()))
     }
+}
+
+/// `%LOCALAPPDATA%`, where the Windows installer places the settings file.
+#[cfg(windows)]
+fn user_config_dir() -> anyhow::Result<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .with_context(|| {
+            format!("LOCALAPPDATA is not set; set {CONFIG_PATH_ENV} to the settings file path")
+        })
+}
+
+/// `$XDG_CONFIG_HOME`, or `~/.config` when it is unset or empty, as the XDG
+/// Base Directory spec requires.
+#[cfg(not(windows))]
+fn user_config_dir() -> anyhow::Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty()) {
+        return Ok(PathBuf::from(dir));
+    }
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join(".config"))
+        .with_context(|| {
+            format!("HOME is not set; set {CONFIG_PATH_ENV} to the settings file path")
+        })
 }
 
 #[cfg(test)]
