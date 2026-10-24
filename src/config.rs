@@ -16,7 +16,8 @@ const CONFIG_PATH_ENV: &str = "DLNA_RENDERER_TOML_CONFIG_FILE_PATH";
 const DEFAULT_CONFIG_DIR: &str = "dlna_music_renderer";
 const DEFAULT_CONFIG_FILE: &str = "renderer.toml";
 
-pub const DEFAULT_FRIENDLY_NAME: &str = "Default Rust DLNA Renderer";
+pub const DEFAULT_FRIENDLY_NAME: &str =
+    concat!("DLNA Music Renderer ", env!("CARGO_PKG_VERSION"));
 pub const DEFAULT_HTTP_PORT: u16 = 49494;
 
 /// Settings persisted in `renderer.toml`.
