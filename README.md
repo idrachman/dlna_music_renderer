@@ -2,7 +2,7 @@
 
 A bit-perfect, gapless UPnP/DLNA audio renderer for Windows and Linux, written in Rust.
 
-The renderer turns a computer connected to a DAC or sound card into a network music player. It shows up on your home network as a *media renderer*, so a DLNA control point app such as BubbleUPnP, JPlay or Foobar2000 can send music from a media server (MinimServer, Asset UPnP, Plex and others) to it. The renderer fetches each track over HTTP, decodes it and plays it on the chosen audio device.
+The renderer turns a computer connected to a DAC or sound card into a network music player. It shows up on your home network as a *media renderer*, so a DLNA control point app such as BubbleUPnP, JPlay or DLNA Music Controller can send music from a media server (MinimServer, Asset UPnP, Plex and others) to it. The renderer fetches each track over HTTP, decodes it and plays it on the chosen audio device.
 
 Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered or volume-scaled. If a device can't play a stream exactly as it is, the renderer reports an error rather than converting the audio without telling you.
 
@@ -11,24 +11,17 @@ Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered
 - **Bit-perfect output** through WASAPI exclusive mode or ASIO on Windows, and ALSA `hw:` devices on Linux.
 - **Gapless playback** via `SetNextAVTransportURI`. The next track is opened about 30 s before the current one ends. If the two tracks have the same format, the device keeps running and the next track starts with no gap.
 - **Formats:** FLAC, ALAC, WAV, AIFF, PCM, MP3, AAC-LC (MP4), Ogg Vorbis. Mono and stereo only; files with more than two channels are rejected.
-- **Browser-based settings page** with a live *Now playing* panel showing the artist, title and duration.
+- **Browser-based settings page** with a live *Now playing* panel showing the artist, title and duration. http://localhost:49494 (default port)
 - **Automatic discovery** on the network via SSDP. Renaming the renderer takes effect immediately.
 
 ## Quick start
 
-```sh
-cargo run --release
-```
 
-On startup the renderer prints its name and the address of the settings page, by default <http://localhost:49494>. It then appears in your control point app under that name.
+On startup the renderer prints its name and the address of the settings page on your console (command line), by default <http://localhost:49494>. It then appears in your control point app under that name. For every request it will show the source and status.
 
 To list the output devices and the formats each can play bit-perfect:
 
-```sh
-cargo run --release -- --list-devices
-```
-
-### Building
+### Building The Application (Github has the source)
 
 | Build | Command | Needs |
 |---|---|---|
