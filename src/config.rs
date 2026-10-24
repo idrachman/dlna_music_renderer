@@ -30,6 +30,10 @@ pub struct Config {
     /// The name shown in control point apps. Changes at runtime are written
     /// back to this file.
     pub friendly_name: String,
+    /// Empty when the file has none (as in the installer's template), so
+    /// loading generates one and saves it instead of inventing a new one
+    /// on every start.
+    #[serde(default)]
     pub uuid: String,
     /// Port for the UPnP description, control and eventing endpoints.
     pub http_port: u16,
@@ -127,7 +131,11 @@ impl Config {
             }
         };
 
-        if Uuid::parse_str(&config.uuid).is_err() {
+        if config.uuid.is_empty() {
+            info!("no device UUID in settings, generating one");
+            config.uuid = Uuid::new_v4().to_string();
+            dirty = true;
+        } else if Uuid::parse_str(&config.uuid).is_err() {
             warn!(uuid = %config.uuid, "invalid device UUID in settings, generating a new one");
             config.uuid = Uuid::new_v4().to_string();
             dirty = true;
@@ -195,7 +203,8 @@ mod tests {
         let config: Config = toml::from_str("friendly_name = \"Den\"").unwrap();
         assert_eq!(config.friendly_name, "Den");
         assert_eq!(config.http_port, super::DEFAULT_HTTP_PORT);
-        assert!(uuid::Uuid::parse_str(&config.uuid).is_ok());
+        // Left for load_or_create to generate and save.
+        assert_eq!(config.uuid, "");
     }
 
     #[test]
@@ -206,5 +215,23 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(created.uuid, reloaded.uuid);
         assert_eq!(reloaded.friendly_name, super::DEFAULT_FRIENDLY_NAME);
+    }
+
+    /// The installer ships a template without a UUID, so each installation
+    /// must generate its own on first run and keep it.
+    #[test]
+    fn generates_and_saves_a_uuid_when_the_file_has_none() {
+        let path = std::env::temp_dir().join(format!("renderer-{}.toml", uuid::Uuid::new_v4()));
+        let template = include_str!("../Installers/Windows/renderer.template.toml");
+        assert!(!template.contains("uuid ="), "the template must not ship a UUID");
+        std::fs::write(&path, template).unwrap();
+        let first = Config::load_or_create(&path).unwrap();
+        let second = Config::load_or_create(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(uuid::Uuid::parse_str(&first.uuid).is_ok());
+        assert_eq!(first.uuid, second.uuid);
+        assert!(saved.contains(&first.uuid));
     }
 }

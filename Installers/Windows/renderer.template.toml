@@ -1,0 +1,15 @@
+# Starting settings for a new installation, installed as
+# %LOCALAPPDATA%\dlna_music_renderer\renderer.toml.
+#
+# There is deliberately no `uuid` or `friendly_name` here: on first run the
+# renderer generates a unique UUID for this installation and a default name,
+# and saves both to this file. Never ship a file that contains a UUID, or
+# every installation will share one identity on the network.
+
+http_port = 49494
+
+[audio]
+backend = "wasapi"
+# Unset means the system default device. Choose one on the settings page,
+# or run `dlna_music_renderer --list-devices` to see the exact names.
+# output_device = "Speakers (USB Audio DAC)"
