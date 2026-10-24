@@ -68,6 +68,33 @@
           <p class="device-count" id="device-count" aria-live="polite"></p>
         </section>
 
+        <section class="settings-section" aria-labelledby="now-playing-heading">
+          <div class="section-heading">
+            <span class="step" aria-hidden="true">&#9654;</span>
+            <div>
+              <h2 id="now-playing-heading">Now playing</h2>
+              <p>The track a control point is playing on this renderer.</p>
+            </div>
+          </div>
+          <div class="now-playing">
+            <p id="now-playing-state" class="now-playing-state">Nothing playing</p>
+            <dl class="now-playing-details">
+              <div>
+                <dt>Artist</dt>
+                <dd id="now-playing-artist">&mdash;</dd>
+              </div>
+              <div>
+                <dt>Track title</dt>
+                <dd id="now-playing-title">&mdash;</dd>
+              </div>
+              <div>
+                <dt>Track duration</dt>
+                <dd id="now-playing-duration">&mdash;</dd>
+              </div>
+            </dl>
+          </div>
+        </section>
+
         <section class="settings-section" aria-labelledby="formats-heading">
           <div class="section-heading">
             <span class="step">03</span>

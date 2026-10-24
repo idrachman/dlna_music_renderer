@@ -13,7 +13,7 @@ use tokio::sync::{Mutex, watch};
 use crate::{
     audio::{self, DeviceInfo},
     config::{AudioBackend, Config, DEFAULT_HTTP_PORT},
-    renderer::{Renderer, validate_friendly_name},
+    renderer::{Renderer, TransportSnapshot, TransportState, validate_friendly_name},
 };
 
 const INDEX_HTML: &str = include_str!("index.html");
@@ -59,6 +59,16 @@ struct DeviceResponse {
     is_default: bool,
 }
 
+/// The current track, from the metadata the control point sent.
+#[derive(Debug, PartialEq, Serialize)]
+struct NowPlayingResponse {
+    /// `playing`, `paused`, `stopped`, or `idle` when no track is set.
+    state: &'static str,
+    title: Option<String>,
+    artist: Option<String>,
+    duration_seconds: Option<u64>,
+}
+
 #[derive(Serialize)]
 struct ApiError {
     error: String,
@@ -85,6 +95,7 @@ pub fn router(
         .route("/assets/app.js", get(script))
         .route("/api/config", get(get_config).put(update_config))
         .route("/api/devices", get(get_devices))
+        .route("/api/now-playing", get(get_now_playing))
         .route("/api/restart", post(restart))
         .with_state(state)
 }
@@ -122,6 +133,26 @@ fn config_response(config: &Config) -> ConfigResponse {
             .into_iter()
             .map(|backend| backend.config_name().to_owned())
             .collect(),
+    }
+}
+
+async fn get_now_playing(State(state): State<FrontendState>) -> Json<NowPlayingResponse> {
+    Json(now_playing_response(&state.renderer.snapshot()))
+}
+
+fn now_playing_response(snapshot: &TransportSnapshot) -> NowPlayingResponse {
+    let non_empty = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+    let track = snapshot.track.as_ref();
+    NowPlayingResponse {
+        state: match snapshot.state {
+            TransportState::NoMedia => "idle",
+            TransportState::Stopped => "stopped",
+            TransportState::Playing => "playing",
+            TransportState::Paused => "paused",
+        },
+        title: track.and_then(|track| non_empty(&track.title)),
+        artist: track.and_then(|track| non_empty(&track.artist)),
+        duration_seconds: snapshot.duration_seconds(),
     }
 }
 
@@ -237,4 +268,44 @@ async fn devices_for_backend(backend: AudioBackend) -> ApiResult<Vec<DeviceInfo>
 
 fn api_error(status: StatusCode, message: String) -> (StatusCode, Json<ApiError>) {
     (status, Json(ApiError { error: message }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NowPlayingResponse, now_playing_response};
+    use crate::{audio::PlayerHandle, renderer::Renderer};
+
+    const DIDL: &str = r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>So What</dc:title><upnp:artist>Miles Davis</upnp:artist><res protocolInfo="http-get:*:audio/flac:*" duration="0:09:22.000">http://media/so-what.flac</res></item></DIDL-Lite>"#;
+
+    #[test]
+    fn now_playing_shows_artist_title_and_duration() {
+        let renderer = Renderer::new(
+            "test".to_owned(),
+            "Test".to_owned(),
+            PlayerHandle::detached(),
+        );
+        assert_eq!(
+            now_playing_response(&renderer.snapshot()),
+            NowPlayingResponse {
+                state: "idle",
+                title: None,
+                artist: None,
+                duration_seconds: None,
+            }
+        );
+
+        renderer
+            .set_uri("http://media/so-what.flac".to_owned(), DIDL.to_owned())
+            .unwrap();
+        renderer.play().unwrap();
+        assert_eq!(
+            now_playing_response(&renderer.snapshot()),
+            NowPlayingResponse {
+                state: "playing",
+                title: Some("So What".to_owned()),
+                artist: Some("Miles Davis".to_owned()),
+                duration_seconds: Some(562),
+            }
+        );
+    }
 }

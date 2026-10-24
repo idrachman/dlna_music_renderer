@@ -9,7 +9,19 @@ const saveButton = document.querySelector("#save-button");
 const restartButton = document.querySelector("#restart-button");
 const versionLabel = document.querySelector("#app-version");
 const supportedFormats = document.querySelector("#supported-formats");
+const nowPlayingState = document.querySelector("#now-playing-state");
+const nowPlayingArtist = document.querySelector("#now-playing-artist");
+const nowPlayingTitle = document.querySelector("#now-playing-title");
+const nowPlayingDuration = document.querySelector("#now-playing-duration");
 let currentConfig;
+
+const NOW_PLAYING_INTERVAL_MS = 2000;
+const STATE_LABELS = {
+  playing: "Playing",
+  paused: "Paused",
+  stopped: "Stopped",
+  idle: "Nothing playing",
+};
 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -83,6 +95,32 @@ async function initialize() {
   } catch (error) {
     showStatus(`Could not load settings: ${error.message}`, true);
     saveButton.disabled = true;
+  }
+}
+
+function formatDuration(totalSeconds) {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
+    : `${minutes}:${seconds}`;
+}
+
+async function refreshNowPlaying() {
+  if (document.hidden) return;
+  try {
+    const track = await requestJson("/api/now-playing", { cache: "no-store" });
+    const idle = track.state === "idle";
+    nowPlayingState.textContent = STATE_LABELS[track.state] || track.state;
+    nowPlayingState.classList.toggle("idle", idle);
+    nowPlayingArtist.textContent = idle ? "—" : track.artist || "Unknown artist";
+    nowPlayingTitle.textContent = idle ? "—" : track.title || "Unknown title";
+    nowPlayingDuration.textContent = track.duration_seconds == null
+      ? "—"
+      : formatDuration(track.duration_seconds);
+  } catch {
+    // The renderer may be restarting; the next poll will catch up.
   }
 }
 
@@ -169,3 +207,6 @@ restartButton.addEventListener("click", async () => {
 });
 
 initialize();
+refreshNowPlaying();
+setInterval(refreshNowPlaying, NOW_PLAYING_INTERVAL_MS);
+document.addEventListener("visibilitychange", refreshNowPlaying);
