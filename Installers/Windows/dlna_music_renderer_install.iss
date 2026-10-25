@@ -3,7 +3,7 @@
 ; Non-commercial use only
 
 #define MyAppName "DLNA Music Renderer"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.2.1"
 #define MyAppPublisher "IMD Technology Services, LLC."
 #define MyAppURL "https://idrachman.wordpress.com/"
 #define MyAppExeName "dlna_music_renderer.exe"
