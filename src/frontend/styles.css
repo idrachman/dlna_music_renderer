@@ -339,6 +339,16 @@ button:hover {
   background: #edf4ef;
 }
 
+.danger-button {
+  border: 1px solid #f0b4ae;
+  background: #fcdcd9;
+  color: #8f2f27;
+}
+
+.danger-button:hover {
+  background: #f8c8c3;
+}
+
 button:disabled {
   cursor: wait;
   opacity: 0.65;

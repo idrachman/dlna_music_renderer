@@ -12,6 +12,7 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use config::Config;
+use frontend::ExitRequest;
 use renderer::Renderer;
 use tokio::{
     net::TcpListener,
@@ -55,13 +56,13 @@ async fn main() -> anyhow::Result<()> {
     let events = upnp::EventHub::new(Arc::clone(&renderer));
     tokio::spawn(Arc::clone(&events).run());
 
-    let (restart_tx, restart_rx) = watch::channel(false);
-    let mut graceful_restart_rx = restart_rx.clone();
+    let (exit_tx, exit_rx) = watch::channel(None);
+    let mut graceful_exit_rx = exit_rx.clone();
     let app = upnp::router(Arc::clone(&renderer), events).merge(frontend::router(
         Arc::clone(&renderer),
         Arc::clone(&shared_config),
         config_path,
-        restart_tx,
+        exit_tx,
     ));
     let listener = TcpListener::bind(("0.0.0.0", config.http_port))
         .await
@@ -79,7 +80,11 @@ async fn main() -> anyhow::Result<()> {
         shutdown_rx,
     ));
 
-    info!(%address, "DLNA renderer control server listening");
+    // The listener is bound to every interface (0.0.0.0); log the address
+    // SSDP advertises, since that is the one other devices actually use.
+    let lan_ip = config.advertise_ip.unwrap_or_else(net::primary_ipv4);
+    let lan_address = SocketAddr::new(lan_ip.into(), address.port());
+    info!(address = %lan_address, "DLNA renderer control server listening on all interfaces");
     println!("Renderer name: {}", renderer.friendly_name());
     println!("Renderer address: http://localhost:{}", address.port());
     println!(
@@ -90,16 +95,18 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => info!("shutting down"),
-                result = graceful_restart_rx.changed() => {
-                    if result.is_ok() {
-                        info!("restarting");
+                result = graceful_exit_rx.changed() => {
+                    match result.ok().and(*graceful_exit_rx.borrow()) {
+                        Some(ExitRequest::Restart) => info!("restarting"),
+                        Some(ExitRequest::Shutdown) => info!("shutting down"),
+                        None => {}
                     }
                 }
             }
         })
         .await?;
 
-    let restart_requested = *restart_rx.borrow();
+    let restart_requested = *exit_rx.borrow() == Some(ExitRequest::Restart);
     let _ = shutdown_tx.send(true);
     match tokio::time::timeout(SHUTDOWN_GRACE, ssdp).await {
         Ok(Ok(Err(error))) => error!(%error, "SSDP responder stopped"),

@@ -7,6 +7,7 @@ const deviceCount = document.querySelector("#device-count");
 const statusMessage = document.querySelector("#status");
 const saveButton = document.querySelector("#save-button");
 const restartButton = document.querySelector("#restart-button");
+const shutdownButton = document.querySelector("#shutdown-button");
 const versionLabel = document.querySelector("#app-version");
 const supportedFormats = document.querySelector("#supported-formats");
 const nowPlayingState = document.querySelector("#now-playing-state");
@@ -204,6 +205,25 @@ restartButton.addEventListener("click", async () => {
   showStatus("The renderer has not returned yet. Refresh the page once it is running.", true);
   saveButton.disabled = false;
   restartButton.disabled = false;
+});
+
+shutdownButton.addEventListener("click", async () => {
+  if (!window.confirm("Shut down the renderer? It will need to be started again manually.")) {
+    return;
+  }
+  saveButton.disabled = true;
+  restartButton.disabled = true;
+  shutdownButton.disabled = true;
+  showStatus("Shutting down renderer...");
+  try {
+    await requestJson("/api/shutdown", { method: "POST" });
+    showStatus("Renderer has been shut down. You can close this page.");
+  } catch (error) {
+    showStatus(`Could not shut down the renderer: ${error.message}`, true);
+    saveButton.disabled = false;
+    restartButton.disabled = false;
+    shutdownButton.disabled = false;
+  }
 });
 
 initialize();

@@ -20,12 +20,19 @@ const INDEX_HTML: &str = include_str!("index.html");
 const STYLES_CSS: &str = include_str!("styles.css");
 const APP_JS: &str = include_str!("app.js");
 
+/// What the web page asked the process to do when the HTTP server stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitRequest {
+    Restart,
+    Shutdown,
+}
+
 #[derive(Clone)]
 struct FrontendState {
     renderer: Arc<Renderer>,
     config: Arc<Mutex<Config>>,
     config_path: PathBuf,
-    restart: watch::Sender<bool>,
+    exit: watch::Sender<Option<ExitRequest>>,
 }
 
 #[derive(Serialize)]
@@ -80,13 +87,13 @@ pub fn router(
     renderer: Arc<Renderer>,
     config: Arc<Mutex<Config>>,
     config_path: PathBuf,
-    restart_tx: watch::Sender<bool>,
+    exit_tx: watch::Sender<Option<ExitRequest>>,
 ) -> Router {
     let state = FrontendState {
         renderer,
         config,
         config_path,
-        restart: restart_tx,
+        exit: exit_tx,
     };
 
     Router::new()
@@ -97,6 +104,7 @@ pub fn router(
         .route("/api/devices", get(get_devices))
         .route("/api/now-playing", get(get_now_playing))
         .route("/api/restart", post(restart))
+        .route("/api/shutdown", post(shutdown))
         .with_state(state)
 }
 
@@ -157,16 +165,29 @@ fn now_playing_response(snapshot: &TransportSnapshot) -> NowPlayingResponse {
 }
 
 async fn restart(State(state): State<FrontendState>) -> ApiResult<Json<serde_json::Value>> {
-    let restart = state.restart.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        if let Err(error) = restart.send(true) {
-            tracing::error!(%error, "could not request application restart");
-        }
-    });
+    request_exit(&state, ExitRequest::Restart);
     Ok(Json(serde_json::json!({
         "message": "Renderer is restarting."
     })))
+}
+
+async fn shutdown(State(state): State<FrontendState>) -> ApiResult<Json<serde_json::Value>> {
+    request_exit(&state, ExitRequest::Shutdown);
+    Ok(Json(serde_json::json!({
+        "message": "Renderer is shutting down."
+    })))
+}
+
+/// Signals `main` to stop the server after a short delay, so this request's
+/// response reaches the browser first.
+fn request_exit(state: &FrontendState, request: ExitRequest) {
+    let exit = state.exit.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if let Err(error) = exit.send(Some(request)) {
+            tracing::error!(%error, ?request, "could not request application exit");
+        }
+    });
 }
 
 async fn get_devices(Query(query): Query<DeviceQuery>) -> ApiResult<Json<Vec<DeviceResponse>>> {
