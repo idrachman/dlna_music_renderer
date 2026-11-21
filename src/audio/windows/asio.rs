@@ -34,23 +34,56 @@ fn host() -> anyhow::Result<cpal::Host> {
     cpal::host_from_id(cpal::HostId::Asio).context("the ASIO host is unavailable")
 }
 
+/// Takes one extra Winsock reference that is never released.
+///
+/// Some ASIO drivers (the JPLAY driver, for one) call `WSAStartup` once per
+/// process but `WSACleanup` every time they are released. Enumerating the
+/// drivers loads and releases each one, so the process's Winsock reference
+/// count falls to zero and every socket, including the web server's
+/// listener, stops working. Call this before each driver load: a spare
+/// reference absorbs the extra cleanup, and an unused one costs nothing.
+fn reserve_winsock() {
+    #[link(name = "ws2_32")]
+    unsafe extern "system" {
+        fn WSAStartup(version_requested: u16, wsa_data: *mut u64) -> i32;
+    }
+    // Room for WSADATA (408 bytes on x64), pointer-aligned.
+    let mut wsa_data = [0u64; 64];
+    // SAFETY: `wsa_data` is writable and larger than WSADATA.
+    let result = unsafe { WSAStartup(0x0202, wsa_data.as_mut_ptr()) };
+    if result != 0 {
+        error!(code = result, "WSAStartup failed");
+    }
+}
+
+/// `host.output_devices()`, with a Winsock reference reserved before each
+/// driver it loads. See [`reserve_winsock`].
+fn output_devices(host: &cpal::Host) -> anyhow::Result<impl Iterator<Item = cpal::Device>> {
+    reserve_winsock();
+    let mut devices = host.output_devices()?;
+    Ok(std::iter::from_fn(move || {
+        reserve_winsock();
+        devices.next()
+    }))
+}
+
 /// Installed ASIO drivers. Formats are not probed: querying an ASIO driver
 /// loads it, and most drivers allow only one client at a time.
 pub fn list_devices() -> anyhow::Result<Vec<DeviceInfo>> {
     let host = host()?;
-    let default_name = host
-        .default_output_device()
-        .and_then(|device| device.description().ok())
-        .map(|description| description.name().to_owned());
-    Ok(host
-        .output_devices()?
+    let mut devices: Vec<DeviceInfo> = output_devices(&host)?
         .filter_map(|device| device.description().ok())
         .map(|description| DeviceInfo {
-            is_default: default_name.as_deref() == Some(description.name()),
+            is_default: false,
             name: description.name().to_owned(),
             bit_perfect_formats: None,
         })
-        .collect())
+        .collect();
+    // ASIO has no default driver; like cpal, treat the first one as the default.
+    if let Some(first) = devices.first_mut() {
+        first.is_default = true;
+    }
+    Ok(devices)
 }
 
 struct Queue {
@@ -63,15 +96,17 @@ pub fn open(
     format: StreamFormat,
 ) -> anyhow::Result<Box<dyn OutputStream>> {
     let host = host()?;
+    let mut devices = output_devices(&host)?;
     let device = match device_name {
-        Some(name) => host
-            .output_devices()?
+        Some(name) => devices
             .find(|device| device.description().is_ok_and(|d| d.name() == name))
             .with_context(|| format!("no ASIO driver named {name:?}"))?,
-        None => host
-            .default_output_device()
+        // ASIO has no default driver; like cpal, use the first one.
+        None => devices
+            .next()
             .ok_or_else(|| anyhow!("no ASIO driver is installed"))?,
     };
+    drop(devices);
     let device_label = device
         .description()
         .map(|d| d.name().to_owned())
@@ -145,6 +180,8 @@ fn build<T: SizedSample + Send + 'static>(
 ) -> anyhow::Result<Stream> {
     let source = Arc::clone(queue);
     let errors = Arc::clone(queue);
+    // Building the stream loads the driver again.
+    reserve_winsock();
     let stream = device.build_output_stream(
         config,
         move |out: &mut [T], _| match source.samples.try_lock() {
