@@ -1,10 +1,10 @@
 # DLNA Music Renderer
 
-A bit-perfect, gapless UPnP/DLNA audio renderer for Windows and Linux, written in Rust.
+A bit-perfect, gapless UPnP/DLNA audio renderer for Windows and Linux, written in Rust. A purist "audiophile" renderer without a volume control. 
 
 The renderer turns a computer connected to a DAC or sound card into a network music player. It shows up on your home network as a *media renderer*, so a DLNA control point app such as BubbleUPnP, JPlay or DLNA Music Controller can send music from a media server (MinimServer, Asset UPnP, Plex and others) to it. The renderer fetches each track over HTTP, decodes it and plays it on the chosen audio device.
 
-Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered or volume-scaled. If a device can't play a stream exactly as it is, the renderer reports an error rather than converting the audio without telling you.
+Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered or volume-scaled. If a device can't play a stream exactly as it is, the renderer reports an error rather than converting the audio without telling you.  Tracks play at the resolution (such as 16bit/44.1K sample rate - CD redbook) streamed to the renderer.  Only the formats shown below are supported, NOT DSD formats.
 
 ## Features
 
