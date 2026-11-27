@@ -89,6 +89,30 @@ pub fn list_devices() -> anyhow::Result<Vec<DeviceInfo>> {
 struct Queue {
     samples: Mutex<VecDeque<i32>>,
     failed: AtomicBool,
+    /// While set, the callback plays silence and leaves the queue alone.
+    ///
+    /// cpal's own `Stream::pause` cannot be used for this: it leaves the
+    /// driver running and makes the callback return without writing, so the
+    /// driver replays its last buffers and the audio sounds stuck.
+    paused: AtomicBool,
+}
+
+impl Queue {
+    /// Fills one driver buffer: queued samples while playing, silence while
+    /// paused, when the queue runs dry or when it is momentarily busy.
+    fn fill<T: SizedSample>(&self, out: &mut [T], convert: fn(i32) -> T) {
+        if self.paused.load(Ordering::Acquire) {
+            return out.fill(T::EQUILIBRIUM);
+        }
+        match self.samples.try_lock() {
+            Ok(mut samples) => {
+                for slot in out.iter_mut() {
+                    *slot = samples.pop_front().map_or(T::EQUILIBRIUM, convert);
+                }
+            }
+            Err(_) => out.fill(T::EQUILIBRIUM),
+        }
+    }
 }
 
 pub fn open(
@@ -145,6 +169,7 @@ pub fn open(
     let queue = Arc::new(Queue {
         samples: Mutex::new(VecDeque::new()),
         failed: AtomicBool::new(false),
+        paused: AtomicBool::new(false),
     });
     let stream = match sample_format {
         SampleFormat::I16 => build::<i16>(&device, config, &queue, |s| (s >> 16) as i16),
@@ -162,7 +187,7 @@ pub fn open(
         (f64::from(format.sample_rate) * QUEUE_SECONDS) as usize * usize::from(format.channels);
 
     Ok(Box::new(AsioStream {
-        stream,
+        _stream: stream,
         queue,
         channels: usize::from(format.channels),
         capacity,
@@ -184,14 +209,7 @@ fn build<T: SizedSample + Send + 'static>(
     reserve_winsock();
     let stream = device.build_output_stream(
         config,
-        move |out: &mut [T], _| match source.samples.try_lock() {
-            Ok(mut samples) => {
-                for slot in out.iter_mut() {
-                    *slot = samples.pop_front().map_or(T::EQUILIBRIUM, convert);
-                }
-            }
-            Err(_) => out.fill(T::EQUILIBRIUM),
-        },
+        move |out: &mut [T], _| source.fill(out, convert),
         move |stream_error| {
             error!(%stream_error, "ASIO stream error");
             errors.failed.store(true, Ordering::Relaxed);
@@ -202,7 +220,8 @@ fn build<T: SizedSample + Send + 'static>(
 }
 
 struct AsioStream {
-    stream: Stream,
+    /// Kept only so the driver stays open; dropping it stops the driver.
+    _stream: Stream,
     queue: Arc<Queue>,
     channels: usize,
     /// Maximum queued samples.
@@ -249,11 +268,9 @@ impl OutputStream for AsioStream {
     }
 
     fn set_paused(&mut self, paused: bool) -> anyhow::Result<()> {
-        if paused {
-            self.stream.pause()?;
-        } else {
-            self.stream.play()?;
-        }
+        // The driver keeps running and is fed silence; see `Queue::paused`.
+        self.check_failed()?;
+        self.queue.paused.store(paused, Ordering::Release);
         Ok(())
     }
 
@@ -282,5 +299,46 @@ impl OutputStream for AsioStream {
 
     fn delay_frames(&self) -> u64 {
         (self.queued() / self.channels) as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::VecDeque,
+        sync::{Mutex, atomic::AtomicBool, atomic::Ordering},
+    };
+
+    use super::Queue;
+
+    fn queue(samples: &[i32]) -> Queue {
+        Queue {
+            samples: Mutex::new(samples.iter().copied().collect::<VecDeque<_>>()),
+            failed: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+        }
+    }
+
+    #[test]
+    fn paused_plays_silence_and_keeps_the_queue() {
+        let queue = queue(&[1, 2, 3, 4]);
+        queue.paused.store(true, Ordering::Release);
+        let mut out = [9i32; 2];
+        queue.fill(&mut out, |s| s);
+        assert_eq!(out, [0, 0]);
+        assert_eq!(queue.samples.lock().unwrap().len(), 4);
+
+        // Resuming carries on from the same sample.
+        queue.paused.store(false, Ordering::Release);
+        queue.fill(&mut out, |s| s);
+        assert_eq!(out, [1, 2]);
+    }
+
+    #[test]
+    fn a_dry_queue_plays_silence() {
+        let queue = queue(&[5]);
+        let mut out = [9i32; 3];
+        queue.fill(&mut out, |s| s);
+        assert_eq!(out, [5, 0, 0]);
     }
 }
