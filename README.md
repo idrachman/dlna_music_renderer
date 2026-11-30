@@ -4,14 +4,14 @@ A bit-perfect, gapless UPnP/DLNA audio renderer for Windows and Linux, written i
 
 The renderer turns a computer connected to a DAC or sound card into a network music player. It shows up on your home network as a *media renderer*, so a DLNA control point app such as BubbleUPnP, JPlay or DLNA Music Controller can send music from a media server (MinimServer, Asset UPnP, Plex and others) to it. The renderer fetches each track over HTTP, decodes it and plays it on the chosen audio device.
 
-Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered or volume-scaled. If a device can't play a stream exactly as it is, the renderer reports an error rather than converting the audio without telling you.  Tracks play at the resolution (such as 16bit/44.1K sample rate - CD redbook) streamed to the renderer.  Only the formats shown below are supported, NOT DSD formats.
+Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered or volume-scaled. If a device can't play a stream exactly as it is, the renderer reports an error rather than converting the audio without telling you.  Tracks play at the resolution (such as 16bit/44.1K sample rate - CD redbook) streamed to the renderer.  Only the formats shown below are supported. DSD files are sent as DoP (DSD over PCM), which needs a DAC that supports DoP.
 
 ## Features
 
 - **Bit-perfect output** through WASAPI exclusive mode or ASIO on Windows, and ALSA `hw:` devices on Linux.
 - **Gapless playback** via `SetNextAVTransportURI`. The next track is opened about 30 s before the current one ends. If the two tracks have the same format, the device keeps running and the next track starts with no gap.
-- **Formats:** FLAC, ALAC, WAV, AIFF, PCM, MP3, AAC-LC (MP4), Ogg Vorbis. Mono and stereo only; files with more than two channels are rejected.
-- **Browser-based settings page** with a live *Now playing* panel showing the artist, title and duration. http://localhost:49494 (default port)
+- **Formats:** FLAC, ALAC, WAV, AIFF, PCM, MP3, AAC-LC (MP4), Ogg Vorbis, and DSD (DSF and DFF, DSD64 to DSD512) as DoP. Mono and stereo only; files with more than two channels are rejected. DST-compressed DFF is not supported.
+- **Browser-based settings page** with a live *Now playing* panel showing the artist, title, duration and format, and why a track could not be played. http://localhost:49494 (default port)
 - **Automatic discovery** on the network via SSDP. Renaming the renderer takes effect immediately.
 
 ## Quick start
@@ -68,7 +68,7 @@ Allow both through the firewall, or control points won't find the renderer.
 | UPnP services | [src/upnp/](src/upnp/) | Device description XML, SOAP request handling, and the three MediaRenderer services. **AVTransport** handles what to play and play/pause/stop/seek/next-track. **ConnectionManager** advertises the formats the renderer accepts. **RenderingControl** is minimal, with no volume, which keeps output bit-perfect. GENA eventing pushes `LastChange` updates to subscribers. |
 | Track metadata | [src/didl.rs](src/didl.rs), [src/xml.rs](src/xml.rs) | Parses the DIDL-Lite metadata the control point sends (title, artist, album, duration, MIME type) and checks that the format is supported. |
 | Transport state | [src/renderer.rs](src/renderer.rs) | The single source of truth for what's loaded, what's queued next, the play state and the position. Every change is broadcast through a `watch` channel, so eventing, SSDP and the settings page all stay in sync. |
-| Audio engine | [src/audio/](src/audio/) | `source.rs` streams the track over HTTP with 8 MB of read-ahead and supports seeking by byte range. `decoder.rs` decodes with Symphonia into MSB-aligned `i32` samples. `player.rs` runs the playback thread and handles the gapless switch to the next track. `output.rs` defines the interface shared by the platform backends in `windows/` (WASAPI, ASIO) and `linux/` (ALSA). |
+| Audio engine | [src/audio/](src/audio/) | `source.rs` streams the track over HTTP with 8 MB of read-ahead and supports seeking by byte range. `decoder.rs` decodes with Symphonia into MSB-aligned `i32` samples, and hands DSF and DFF files to `dsd_decoder.rs`, which packs them as DoP. `failure.rs` turns playback failures into the messages shown on the settings page. `player.rs` runs the playback thread and handles the gapless switch to the next track. `output.rs` defines the interface shared by the platform backends in `windows/` (WASAPI, ASIO) and `linux/` (ALSA). |
 | Settings | [src/config.rs](src/config.rs) | Reads and writes `renderer.toml` (see below). |
 
 ### Browser side
@@ -79,7 +79,7 @@ The settings page is a small static app in [src/frontend/](src/frontend/): `inde
 |---|---|
 | `GET /api/config` / `PUT /api/config` | Read or save the name, port, audio backend and output device |
 | `GET /api/devices?backend=…` | List the output devices available for a backend |
-| `GET /api/now-playing` | The current track's state, artist, title and duration; polled every 2 s |
+| `GET /api/now-playing` | The current track's state, artist, title, duration, format, and the reason it failed if it did; polled every 2 s |
 | `POST /api/restart` | Restart the renderer so port or audio changes take effect |
 
 The page has four parts: renderer identity (name and port), audio output (backend and device), the *Now playing* panel, and the formats supported by this build.

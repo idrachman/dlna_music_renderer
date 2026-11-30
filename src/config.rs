@@ -16,8 +16,7 @@ const CONFIG_PATH_ENV: &str = "DLNA_RENDERER_TOML_CONFIG_FILE_PATH";
 const DEFAULT_CONFIG_DIR: &str = "dlna_music_renderer";
 const DEFAULT_CONFIG_FILE: &str = "renderer.toml";
 
-pub const DEFAULT_FRIENDLY_NAME: &str =
-    concat!("DLNA Music Renderer ", env!("CARGO_PKG_VERSION"));
+pub const DEFAULT_FRIENDLY_NAME: &str = concat!("DLNA Music Renderer ", env!("CARGO_PKG_VERSION"));
 pub const DEFAULT_HTTP_PORT: u16 = 49494;
 
 /// Settings persisted in `renderer.toml`.
@@ -223,7 +222,10 @@ mod tests {
     fn generates_and_saves_a_uuid_when_the_file_has_none() {
         let path = std::env::temp_dir().join(format!("renderer-{}.toml", uuid::Uuid::new_v4()));
         let template = include_str!("../Installers/Windows/renderer.template.toml");
-        assert!(!template.contains("uuid ="), "the template must not ship a UUID");
+        assert!(
+            !template.contains("uuid ="),
+            "the template must not ship a UUID"
+        );
         std::fs::write(&path, template).unwrap();
         let first = Config::load_or_create(&path).unwrap();
         let second = Config::load_or_create(&path).unwrap();

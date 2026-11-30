@@ -7,6 +7,9 @@ use crate::xml;
 /// MIME types advertised in `SinkProtocolInfo` and accepted by `SetAVTransportURI`.
 pub const SUPPORTED_MIME_TYPES: &[&str] = &[
     "audio/aiff",
+    "audio/dff",
+    "audio/dsd",
+    "audio/dsf",
     "audio/flac",
     "audio/mp3",
     "audio/mpeg",
@@ -17,6 +20,9 @@ pub const SUPPORTED_MIME_TYPES: &[&str] = &[
     "audio/wave",
     "audio/vnd.wave",
     "audio/x-aiff",
+    "audio/x-dff",
+    "audio/x-dsd",
+    "audio/x-dsf",
     "audio/x-flac",
     "audio/x-m4a",
     "audio/x-wav",
@@ -25,8 +31,8 @@ pub const SUPPORTED_MIME_TYPES: &[&str] = &[
 ];
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "aif", "aiff", "aifc", "flac", "m4a", "m4b", "m4p", "m4v", "mp3", "mp4", "oga", "ogg", "wav",
-    "wave",
+    "aif", "aiff", "aifc", "dff", "dsf", "flac", "m4a", "m4b", "m4p", "m4v", "mp3", "mp4", "oga",
+    "ogg", "wav", "wave",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

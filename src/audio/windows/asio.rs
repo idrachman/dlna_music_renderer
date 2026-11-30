@@ -22,6 +22,7 @@ use cpal::{
 };
 use tracing::{error, info};
 
+use crate::audio::failure::PlaybackError;
 use crate::audio::format::StreamFormat;
 use crate::audio::output::{DeviceInfo, OutputStream};
 
@@ -124,11 +125,17 @@ pub fn open(
     let device = match device_name {
         Some(name) => devices
             .find(|device| device.description().is_ok_and(|d| d.name() == name))
-            .with_context(|| format!("no ASIO driver named {name:?}"))?,
+            .ok_or_else(|| {
+                anyhow!(PlaybackError::DeviceNotFound {
+                    device: format!("ASIO driver {name:?}")
+                })
+            })?,
         // ASIO has no default driver; like cpal, use the first one.
-        None => devices
-            .next()
-            .ok_or_else(|| anyhow!("no ASIO driver is installed"))?,
+        None => devices.next().ok_or_else(|| {
+            anyhow!(PlaybackError::DeviceNotFound {
+                device: "An ASIO driver".to_owned()
+            })
+        })?,
     };
     drop(devices);
     let device_label = device
@@ -136,12 +143,28 @@ pub fn open(
         .map(|d| d.name().to_owned())
         .unwrap_or_else(|_| "ASIO driver".into());
 
-    let rate_supported = device.supported_output_configs()?.any(|range| {
-        range.channels() == format.channels
-            && (range.min_sample_rate()..=range.max_sample_rate()).contains(&format.sample_rate)
+    // Check channels and rate separately, so the reason can be named.
+    let ranges: Vec<_> = device
+        .supported_output_configs()?
+        .filter(|range| range.channels() == format.channels)
+        .collect();
+    if ranges.is_empty() {
+        return Err(anyhow!(PlaybackError::ChannelsNotSupported {
+            device: device_label,
+            channels: format.channels,
+        }));
+    }
+    let rate_supported = ranges.iter().any(|range| {
+        (range.min_sample_rate()..=range.max_sample_rate()).contains(&format.sample_rate)
     });
     if !rate_supported {
-        bail!("{device_label} cannot play {format} without conversion");
+        let highest = ranges.iter().map(|range| range.max_sample_rate()).max();
+        return Err(anyhow!(PlaybackError::RateNotSupported {
+            device: device_label.clone(),
+            format,
+            highest,
+        }))
+        .with_context(|| format!("{device_label} cannot play {format} without conversion"));
     }
 
     // ASIO drivers have one native sample type; check it holds every bit.
@@ -155,10 +178,22 @@ pub fn open(
         _ => false,
     };
     if !lossless {
-        bail!(
-            "{device_label} uses {sample_format} samples, which cannot carry {}-bit audio unchanged",
-            format.bits_per_sample
-        );
+        let highest = match sample_format {
+            SampleFormat::I16 => Some(16),
+            SampleFormat::I24 | SampleFormat::F32 => Some(24),
+            _ => None,
+        };
+        return Err(anyhow!(PlaybackError::BitDepthNotSupported {
+            device: device_label.clone(),
+            format,
+            highest,
+        }))
+        .with_context(|| {
+            format!(
+                "{device_label} uses {sample_format} samples, which cannot carry {}-bit audio unchanged",
+                format.bits_per_sample
+            )
+        });
     }
 
     let config = StreamConfig {

@@ -215,7 +215,7 @@ select:focus {
 
 .now-playing-details {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto auto;
   gap: 18px;
   margin: 0;
 }
@@ -235,6 +235,22 @@ select:focus {
 
 #now-playing-duration {
   font-variant-numeric: tabular-nums;
+}
+
+.now-playing-error {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #f0b4ae;
+  border-radius: 9px;
+  background: #fcebe9;
+  color: #a43e35;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.now-playing-error[hidden] {
+  display: none;
 }
 
 .format-list {

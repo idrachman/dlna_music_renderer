@@ -1,4 +1,5 @@
-//! Bit-perfect playback of Symphonia-supported audio streams.
+//! Bit-perfect playback of Symphonia-supported audio streams, and of DSD
+//! (DSF, DSDIFF) as DoP.
 //!
 //! ```text
 //! HTTP ─▶ source ─▶ decoder ─▶ player ─▶ output ─▶ backend ─▶ DAC
@@ -12,6 +13,8 @@
 //! never resampled, mixed, dithered or volume-scaled.
 
 mod decoder;
+mod dsd_decoder;
+mod failure;
 mod format;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -30,6 +33,7 @@ pub const SUPPORTED_FORMATS: &[&str] = &[
     "WAV",
     "Vorbis",
     "OGG",
+    "DSD: DSF, DSDIFF (as DoP)",
 ];
 
 pub use output::{DeviceInfo, available_backends, list_devices};

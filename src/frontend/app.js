@@ -14,6 +14,8 @@ const nowPlayingState = document.querySelector("#now-playing-state");
 const nowPlayingArtist = document.querySelector("#now-playing-artist");
 const nowPlayingTitle = document.querySelector("#now-playing-title");
 const nowPlayingDuration = document.querySelector("#now-playing-duration");
+const nowPlayingFormat = document.querySelector("#now-playing-format");
+const nowPlayingError = document.querySelector("#now-playing-error");
 let currentConfig;
 
 const NOW_PLAYING_INTERVAL_MS = 2000;
@@ -120,6 +122,9 @@ async function refreshNowPlaying() {
     nowPlayingDuration.textContent = track.duration_seconds == null
       ? "—"
       : formatDuration(track.duration_seconds);
+    nowPlayingFormat.textContent = idle || !track.format ? "—" : track.format;
+    nowPlayingError.textContent = track.error || "";
+    nowPlayingError.hidden = !track.error;
   } catch {
     // The renderer may be restarting; the next poll will catch up.
   }

@@ -7,11 +7,16 @@ use alsa::{
     device_name::HintIter,
     pcm::{Access, Format, HwParams, PCM, State},
 };
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow};
 use tracing::{info, warn};
 
+use crate::audio::failure::PlaybackError;
 use crate::audio::format::{DeviceSample, StreamFormat};
 use crate::audio::output::{DeviceInfo, OutputStream};
+
+/// errno values in ALSA errors (`alsa::Error::errno`, positive).
+const ENOENT: i32 = 2;
+const EBUSY: i32 = 16;
 
 /// Target device buffer and period, in microseconds.
 const BUFFER_TIME_US: u32 = 500_000;
@@ -52,6 +57,14 @@ pub fn open(
         );
     }
     let pcm = PCM::new(name, Direction::Playback, false)
+        .map_err(|error| {
+            let device = name.to_owned();
+            match error.errno() {
+                EBUSY => anyhow!(PlaybackError::DeviceInUse { device }),
+                ENOENT => anyhow!(PlaybackError::DeviceNotFound { device }),
+                _ => anyhow!(error),
+            }
+        })
         .with_context(|| format!("opening ALSA device {name:?}"))?;
 
     let layout = {
@@ -61,35 +74,67 @@ pub fn open(
         params.set_rate_resample(false)?;
         params
             .set_channels(u32::from(format.channels))
-            .with_context(|| format!("{name} cannot play {} channels", format.channels))?;
+            .map_err(|_| {
+                anyhow!(PlaybackError::ChannelsNotSupported {
+                    device: name.to_owned(),
+                    channels: format.channels,
+                })
+            })?;
         params
             .set_rate(format.sample_rate, ValueOr::Nearest)
-            .with_context(|| format!("{name} cannot play {} Hz", format.sample_rate))?;
+            .map_err(|_| {
+                anyhow!(PlaybackError::RateNotSupported {
+                    device: name.to_owned(),
+                    format,
+                    highest: params.get_rate_max().ok(),
+                })
+            })?;
 
         let layout = DeviceSample::PREFERENCE
             .into_iter()
             .filter(|layout| layout.is_lossless_for(format.bits_per_sample))
             .find(|&layout| alsa_format(layout).is_some_and(|f| params.test_format(f).is_ok()));
         let Some(layout) = layout else {
-            bail!(
-                "{name} has no sample format that carries {}-bit audio unchanged",
-                format.bits_per_sample
-            );
+            return Err(anyhow!(PlaybackError::BitDepthNotSupported {
+                device: name.to_owned(),
+                format,
+                highest: None,
+            }))
+            .with_context(|| {
+                format!(
+                    "{name} has no sample format that carries {}-bit audio unchanged",
+                    format.bits_per_sample
+                )
+            });
         };
         params.set_format(alsa_format(layout).expect("filtered above"))?;
         params.set_buffer_time_near(BUFFER_TIME_US, ValueOr::Nearest)?;
         params.set_period_time_near(PERIOD_TIME_US, ValueOr::Nearest)?;
-        pcm.hw_params(&params)?;
+        // Each setting was accepted on its own; the device can still refuse
+        // the combination.
+        pcm.hw_params(&params).map_err(|error| {
+            anyhow!(error).context(PlaybackError::FormatNotSupported {
+                device: name.to_owned(),
+                format,
+            })
+        })?;
         layout
     };
 
     let current = pcm.hw_params_current()?;
     let actual_rate = current.get_rate()?;
     if actual_rate != format.sample_rate {
-        bail!(
-            "{name} runs at {actual_rate} Hz instead of {} Hz",
-            format.sample_rate
-        );
+        return Err(anyhow!(PlaybackError::RateNotSupported {
+            device: name.to_owned(),
+            format,
+            highest: None,
+        }))
+        .with_context(|| {
+            format!(
+                "{name} runs at {actual_rate} Hz instead of {} Hz",
+                format.sample_rate
+            )
+        });
     }
     let can_pause = current.can_pause();
     drop(current);

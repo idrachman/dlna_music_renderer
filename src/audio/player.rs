@@ -10,11 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use tracing::{error, info, warn};
 
 use super::{
     decoder::TrackDecoder,
+    failure::{self, PlaybackError},
     format::StreamFormat,
     output::{self, OutputStream},
     source::HttpSource,
@@ -31,11 +32,12 @@ const PRELOAD_LEAD_SECONDS: u64 = 30;
 
 fn ensure_supported_channels(format: StreamFormat) -> anyhow::Result<()> {
     if format.channels > MAX_SUPPORTED_CHANNELS {
-        bail!(
-            "unsupported channel count: {} channels; at most {} channels are supported",
-            format.channels,
-            MAX_SUPPORTED_CHANNELS
-        );
+        bail!(PlaybackError::UnsupportedFile {
+            reason: format!(
+                "unsupported channel count: {} channels; at most {} channels are supported",
+                format.channels, MAX_SUPPORTED_CHANNELS
+            )
+        });
     }
     Ok(())
 }
@@ -47,11 +49,7 @@ mod tests {
 
     #[test]
     fn rejects_streams_with_more_than_two_channels() {
-        let format = StreamFormat {
-            sample_rate: 44_100,
-            channels: 6,
-            bits_per_sample: 24,
-        };
+        let format = StreamFormat::pcm(44_100, 6, 24);
         let error = ensure_supported_channels(format).unwrap_err();
         assert!(error.to_string().contains("unsupported channel count: 6"));
     }
@@ -59,12 +57,7 @@ mod tests {
     #[test]
     fn allows_mono_and_stereo_streams() {
         for channels in [1, 2] {
-            ensure_supported_channels(StreamFormat {
-                sample_rate: 44_100,
-                channels,
-                bits_per_sample: 24,
-            })
-            .unwrap();
+            ensure_supported_channels(StreamFormat::pcm(44_100, channels, 24)).unwrap();
         }
     }
 }
@@ -210,8 +203,17 @@ impl Preload {
 }
 
 fn open_decoder(uri: &str, mime_type: Option<&str>) -> anyhow::Result<TrackDecoder> {
-    let source = HttpSource::open(uri)?;
-    TrackDecoder::open(Box::new(source), mime_type, uri)
+    // The reason carries the whole original message, for the log too.
+    let source = HttpSource::open(uri).map_err(|error| {
+        anyhow!(PlaybackError::MediaServer {
+            reason: format!("{error:#}")
+        })
+    })?;
+    TrackDecoder::open(Box::new(source), mime_type, uri).map_err(|error| {
+        anyhow!(PlaybackError::UnsupportedFile {
+            reason: format!("{error:#}")
+        })
+    })
 }
 
 struct Player {
@@ -369,6 +371,7 @@ impl Player {
         if let Some(duration) = decoder.duration_seconds() {
             self.renderer.report_duration(session, duration);
         }
+        self.renderer.report_format(session, decoder.description());
         let origin_seconds = if self.start_at_seconds > 0 {
             decoder.seek(self.start_at_seconds)?
         } else {
@@ -485,12 +488,15 @@ impl Player {
         self.renderer.report_next_track_started(session);
 
         match (decoder, self.playback.as_mut()) {
-            (Some(decoder), Some(playback)) if decoder.format() == playback.format => {
+            (Some(mut decoder), Some(playback)) if decoder.format() == playback.format => {
                 // Same format: the device keeps running and the new track's
-                // first sample follows the old track's last one.
+                // first sample follows the old track's last one. (A DoP
+                // stream never matches PCM, as the format records which it is.)
+                decoder.continue_after(&playback.decoder);
                 if let Some(duration) = decoder.duration_seconds() {
                     self.renderer.report_duration(session, duration);
                 }
+                self.renderer.report_format(session, decoder.description());
                 playback.decoder = decoder;
                 playback.origin_seconds = 0;
                 // The old track's tail still in the device counts against
@@ -537,7 +543,8 @@ impl Player {
         error!("playback failed: {error:#}");
         self.state = State::Stopped;
         self.start_at_seconds = 0;
-        self.renderer.report_failure(session);
+        self.renderer
+            .report_failure(session, failure::describe(error));
     }
 
     /// Stops playback and releases the device, so other applications can

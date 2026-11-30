@@ -74,6 +74,10 @@ struct NowPlayingResponse {
     title: Option<String>,
     artist: Option<String>,
     duration_seconds: Option<u64>,
+    /// The format the decoder found, e.g. `FLAC 16-bit 44.1 kHz`.
+    format: Option<String>,
+    /// Why the track could not be played, when it could not.
+    error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -161,6 +165,8 @@ fn now_playing_response(snapshot: &TransportSnapshot) -> NowPlayingResponse {
         title: track.and_then(|track| non_empty(&track.title)),
         artist: track.and_then(|track| non_empty(&track.artist)),
         duration_seconds: snapshot.duration_seconds(),
+        format: snapshot.decoded_format.clone(),
+        error: snapshot.failure.clone(),
     }
 }
 
@@ -312,6 +318,8 @@ mod tests {
                 title: None,
                 artist: None,
                 duration_seconds: None,
+                format: None,
+                error: None,
             }
         );
 
@@ -319,6 +327,8 @@ mod tests {
             .set_uri("http://media/so-what.flac".to_owned(), DIDL.to_owned())
             .unwrap();
         renderer.play().unwrap();
+        // The first track set is session 1.
+        renderer.report_format(1, "FLAC 16-bit 44.1 kHz".to_owned());
         assert_eq!(
             now_playing_response(&renderer.snapshot()),
             NowPlayingResponse {
@@ -326,7 +336,31 @@ mod tests {
                 title: Some("So What".to_owned()),
                 artist: Some("Miles Davis".to_owned()),
                 duration_seconds: Some(562),
+                format: Some("FLAC 16-bit 44.1 kHz".to_owned()),
+                error: None,
             }
         );
+    }
+
+    #[test]
+    fn now_playing_shows_why_a_track_failed_until_play_is_pressed_again() {
+        let renderer = Renderer::new(
+            "test".to_owned(),
+            "Test".to_owned(),
+            PlayerHandle::detached(),
+        );
+        renderer
+            .set_uri("http://media/so-what.dsf".to_owned(), String::new())
+            .unwrap();
+        renderer.play().unwrap();
+        let reason = "Speakers accepts up to 192 kHz; this track needs 705.6 kHz (DSD256 over DoP)";
+        renderer.report_failure(1, reason.to_owned());
+
+        let response = now_playing_response(&renderer.snapshot());
+        assert_eq!(response.state, "stopped");
+        assert_eq!(response.error.as_deref(), Some(reason));
+
+        renderer.play().unwrap();
+        assert_eq!(now_playing_response(&renderer.snapshot()).error, None);
     }
 }

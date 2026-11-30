@@ -56,6 +56,11 @@ pub struct TransportSnapshot {
     pub track: Option<TrackMetadata>,
     /// Length reported by the decoder, used when the metadata has none.
     pub decoded_duration_seconds: Option<u64>,
+    /// What the decoder found, for display, e.g. `FLAC 16-bit 44.1 kHz`.
+    pub decoded_format: Option<String>,
+    /// Why the current track failed to play, for display. `None` unless
+    /// `status` is `ErrorOccurred`.
+    pub failure: Option<String>,
     pub position_seconds: u64,
     /// The track to follow the current one (`SetNextAVTransportURI`), played
     /// gaplessly when its format matches. Empty when none is set.
@@ -180,6 +185,8 @@ impl Renderer {
                 metadata: String::new(),
                 track: None,
                 decoded_duration_seconds: None,
+                decoded_format: None,
+                failure: None,
                 position_seconds: 0,
                 next_uri: String::new(),
                 next_metadata: String::new(),
@@ -248,8 +255,10 @@ impl Renderer {
             state.metadata = metadata;
             state.track = track;
             state.decoded_duration_seconds = None;
+            state.decoded_format = None;
             state.position_seconds = 0;
             state.status = TransportStatus::Ok;
+            state.failure = None;
             state.session = state.issue_session();
             // A new current track starts a new sequence; the control point
             // sends the track to follow it afterwards.
@@ -303,6 +312,7 @@ impl Renderer {
             }
             state.state = TransportState::Playing;
             state.status = TransportStatus::Ok;
+            state.failure = None;
             Ok(())
         })?;
         self.player.send(Command::Play);
@@ -376,6 +386,10 @@ impl Renderer {
         });
     }
 
+    pub fn report_format(&self, session: u64, description: String) {
+        self.report(session, |state| state.decoded_format = Some(description));
+    }
+
     /// The track played to the end. Control points watch for this STOPPED
     /// transition to send the next track.
     pub fn report_track_ended(&self, session: u64) {
@@ -399,16 +413,20 @@ impl Renderer {
             state.session = session;
             state.clear_next();
             state.decoded_duration_seconds = None;
+            state.decoded_format = None;
             state.position_seconds = 0;
             state.status = TransportStatus::Ok;
+            state.failure = None;
             Ok(())
         });
     }
 
-    pub fn report_failure(&self, session: u64) {
+    /// The track could not be played; `reason` is shown on the settings page.
+    pub fn report_failure(&self, session: u64, reason: String) {
         self.report(session, |state| {
             state.state = TransportState::Stopped;
             state.status = TransportStatus::ErrorOccurred;
+            state.failure = Some(reason);
             state.position_seconds = 0;
         });
     }
@@ -507,12 +525,12 @@ mod tests {
             .unwrap();
         renderer.play().unwrap();
 
-        renderer.report_failure(1); // about a.flac
+        renderer.report_failure(1, "test".to_owned()); // about a.flac
         assert_eq!(renderer.snapshot().state, TransportState::Playing);
 
         renderer.report_position(2, 42);
         assert_eq!(renderer.snapshot().position_seconds, 42);
-        renderer.report_failure(2);
+        renderer.report_failure(2, "test".to_owned());
         let snapshot = renderer.snapshot();
         assert_eq!(snapshot.state, TransportState::Stopped);
         assert_eq!(snapshot.status, TransportStatus::ErrorOccurred);

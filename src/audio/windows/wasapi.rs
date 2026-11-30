@@ -5,18 +5,22 @@
 //! whole buffer per event, so samples are staged until a full buffer is
 //! ready.
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow};
 use tracing::{debug, info};
 use wasapi::{
     AudioClient, AudioRenderClient, BufferFlags, Device, DeviceEnumerator, Direction, Handle,
     SampleType, StreamMode, WasapiError, WaveFormat, calculate_period_100ns, initialize_mta,
 };
 
+use crate::audio::failure::{PlaybackError, classify_refusal};
 use crate::audio::format::{DeviceSample, StreamFormat};
 use crate::audio::output::{DeviceInfo, OutputStream, RateSupport};
 
 /// HRESULT AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED: retry with the size the driver suggests.
 const BUFFER_SIZE_NOT_ALIGNED: u32 = 0x8889_0019;
+/// HRESULT AUDCLNT_E_DEVICE_IN_USE: another application has the device in
+/// exclusive mode.
+const DEVICE_IN_USE: u32 = 0x8889_000A;
 /// Many Intel HDA drivers need periods aligned to 128 bytes.
 const PERIOD_ALIGNMENT_BYTES: u32 = 128;
 const EVENT_TIMEOUT_MS: u32 = 2000;
@@ -30,9 +34,10 @@ const LAYOUTS: [(DeviceSample, usize, usize); 4] = [
     (DeviceSample::S32, 32, 32),
 ];
 
-/// Rates checked when listing devices: the 44.1 and 48 kHz families.
-const PROBE_RATES: [u32; 8] = [
-    44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
+/// Rates checked when listing devices: the 44.1 and 48 kHz families, up to
+/// those DSD256 (705.6 kHz) and DSD512 (1411.2 kHz) need over DoP.
+const PROBE_RATES: [u32; 11] = [
+    44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000, 705_600, 768_000, 1_411_200,
 ];
 
 /// Active playback devices, each with the stereo formats it accepts in
@@ -52,19 +57,19 @@ pub fn list_devices() -> anyhow::Result<Vec<DeviceInfo>> {
         devices.push(DeviceInfo {
             name: device.get_friendlyname()?,
             is_default: default_id.is_some() && device.get_id().ok() == default_id,
-            bit_perfect_formats: Some(probe_exclusive_formats(&device)),
+            bit_perfect_formats: Some(probe_exclusive_formats(&device, &PROBE_RATES)),
         });
     }
     Ok(devices)
 }
 
-/// Asks the driver which rate / bit-depth combinations it accepts in
-/// exclusive mode. Only queries; the device is not opened.
-fn probe_exclusive_formats(device: &Device) -> Vec<RateSupport> {
+/// Asks the driver which of `rates`, at which bit depths, it accepts in
+/// exclusive mode, in stereo. Only queries; the device is not opened.
+fn probe_exclusive_formats(device: &Device, rates: &[u32]) -> Vec<RateSupport> {
     let Ok(client) = device.get_iaudioclient() else {
         return Vec::new();
     };
-    PROBE_RATES
+    rates
         .iter()
         .filter_map(|&sample_rate| {
             let mut bits: Vec<u16> = LAYOUTS
@@ -88,6 +93,20 @@ fn probe_exclusive_formats(device: &Device) -> Vec<RateSupport> {
         .collect()
 }
 
+/// Explains a failed `IAudioClient::Initialize`, recognising a device that
+/// another application holds in exclusive mode.
+fn initialise_error(error: WasapiError, device_label: &str) -> anyhow::Error {
+    let in_use = matches!(&error, WasapiError::Windows(e) if e.code().0 as u32 == DEVICE_IN_USE);
+    let error = if in_use {
+        anyhow!(PlaybackError::DeviceInUse {
+            device: device_label.to_owned()
+        })
+    } else {
+        anyhow!(error)
+    };
+    error.context(format!("opening {device_label} in exclusive mode"))
+}
+
 pub fn open(
     device_name: Option<&str>,
     format: StreamFormat,
@@ -100,6 +119,12 @@ pub fn open(
         Some(name) => enumerator
             .get_device_collection(&Direction::Render)?
             .get_device_with_name(name)
+            .map_err(|error| match error {
+                WasapiError::DeviceNotFound(_) => anyhow!(PlaybackError::DeviceNotFound {
+                    device: name.to_owned()
+                }),
+                other => anyhow!(other),
+            })
             .with_context(|| format!("no WASAPI output device named {name:?}"))?,
         None => enumerator.get_default_device(&Direction::Render)?,
     };
@@ -128,7 +153,16 @@ pub fn open(
         Some((layout, client, accepted))
     });
     let Some((layout, mut client, wave_format)) = chosen else {
-        bail!("{device_label} cannot play {format} in exclusive mode without conversion");
+        // Work out why from what the device does accept, including at the
+        // track's own rate.
+        let mut rates = PROBE_RATES.to_vec();
+        if !rates.contains(&format.sample_rate) {
+            rates.push(format.sample_rate);
+        }
+        let supported = probe_exclusive_formats(&device, &rates);
+        return Err(anyhow!(classify_refusal(&device_label, format, &supported))).with_context(
+            || format!("{device_label} cannot play {format} in exclusive mode without conversion"),
+        );
     };
 
     let (default_period, _) = client.get_device_period()?;
@@ -153,13 +187,9 @@ pub fn open(
             debug!(frames, "WASAPI period not aligned, retrying");
             client = device.get_iaudioclient()?;
             initialise(&mut client, aligned)
-                .with_context(|| format!("opening {device_label} in exclusive mode"))?;
+                .map_err(|error| initialise_error(error, &device_label))?;
         }
-        Err(error) => {
-            return Err(anyhow!(error)).with_context(|| {
-                format!("opening {device_label} in exclusive mode (is another app using it?)")
-            });
-        }
+        Err(error) => return Err(initialise_error(error, &device_label)),
     }
 
     let event = client.set_get_eventhandle()?;

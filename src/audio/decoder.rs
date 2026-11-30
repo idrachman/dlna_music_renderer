@@ -1,4 +1,9 @@
-//! Symphonia audio decoding to MSB-aligned interleaved `i32` samples.
+//! Audio decoding to MSB-aligned interleaved `i32` samples.
+//!
+//! DSD files (DSF, DSDIFF) go to [`DsdDecoder`], which sends them as DoP;
+//! everything else goes to Symphonia.
+
+use std::io::Read;
 
 use anyhow::{Context, anyhow, bail};
 use symphonia::core::{
@@ -11,13 +16,16 @@ use symphonia::core::{
     },
     errors::Error as SymphoniaError,
     formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType, probe::Hint},
-    io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions},
+    io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions, SeekBuffered},
     meta::MetadataOptions,
     units::Time,
 };
 use tracing::warn;
 
-use super::format::StreamFormat;
+use super::{
+    dsd_decoder::{self, DsdDecoder},
+    format::{StreamFormat, sample_rate_label},
+};
 
 const DEFAULT_DECODED_BITS_PER_SAMPLE: u16 = 24;
 
@@ -30,7 +38,87 @@ fn decoded_bits_per_sample(codec: AudioCodecId, bits_per_sample: Option<u32>) ->
     }
 }
 
+/// Decodes one track, whatever its format.
 pub struct TrackDecoder {
+    inner: Inner,
+}
+
+enum Inner {
+    Pcm(SymphoniaDecoder),
+    Dsd(DsdDecoder),
+}
+
+impl TrackDecoder {
+    /// Identifies the stream and prepares a decoder for it. Unsupported
+    /// streams fail here.
+    pub fn open(
+        source: Box<dyn MediaSource>,
+        mime_type: Option<&str>,
+        uri: &str,
+    ) -> anyhow::Result<Self> {
+        let mut stream = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
+        // Sniff the magic number, then rewind within the stream's own
+        // buffer: seeking the source back would cost a new HTTP request.
+        let mut magic = [0u8; 4];
+        let sniffed = stream.read_exact(&mut magic).is_ok();
+        stream.seek_buffered_rev(if sniffed { magic.len() } else { 0 });
+
+        let inner = if sniffed && dsd_decoder::is_dsd(&magic) {
+            Inner::Dsd(DsdDecoder::open(stream)?)
+        } else {
+            Inner::Pcm(SymphoniaDecoder::open(stream, mime_type, uri)?)
+        };
+        Ok(Self { inner })
+    }
+
+    pub fn format(&self) -> StreamFormat {
+        match &self.inner {
+            Inner::Pcm(decoder) => decoder.format(),
+            Inner::Dsd(decoder) => decoder.format(),
+        }
+    }
+
+    pub fn duration_seconds(&self) -> Option<u64> {
+        match &self.inner {
+            Inner::Pcm(decoder) => decoder.duration_seconds(),
+            Inner::Dsd(decoder) => decoder.duration_seconds(),
+        }
+    }
+
+    /// What is being played, for display: e.g. `FLAC 16-bit 44.1 kHz`.
+    pub fn description(&self) -> String {
+        match &self.inner {
+            Inner::Pcm(decoder) => decoder.description(),
+            Inner::Dsd(decoder) => decoder.description(),
+        }
+    }
+
+    /// Decodes the next block of interleaved samples; `None` at the end.
+    pub fn next_block(&mut self) -> anyhow::Result<Option<&[i32]>> {
+        match &mut self.inner {
+            Inner::Pcm(decoder) => decoder.next_block(),
+            Inner::Dsd(decoder) => decoder.next_block(),
+        }
+    }
+
+    /// Seeks to `seconds`. Returns the position reached.
+    pub fn seek(&mut self, seconds: u64) -> anyhow::Result<u64> {
+        match &mut self.inner {
+            Inner::Pcm(decoder) => decoder.seek(seconds),
+            Inner::Dsd(decoder) => decoder.seek(seconds),
+        }
+    }
+
+    /// For gapless DoP: continue the DoP marker sequence where `previous`
+    /// left it, so the DAC sees one unbroken stream. Does nothing for PCM.
+    pub fn continue_after(&mut self, previous: &TrackDecoder) {
+        if let (Inner::Dsd(next), Inner::Dsd(previous)) = (&mut self.inner, &previous.inner) {
+            next.set_dop_phase(previous.dop_phase());
+        }
+    }
+}
+
+struct SymphoniaDecoder {
     reader: Box<dyn FormatReader>,
     decoder: Box<dyn AudioDecoder>,
     track_id: u32,
@@ -42,13 +130,13 @@ pub struct TrackDecoder {
     skip_frames: u64,
 }
 
-impl TrackDecoder {
+impl SymphoniaDecoder {
     /// Probes the container and prepares a decoder for its first audio track.
     ///
     /// Symphonia's supported codecs and container formats are compiled in
     /// (see Cargo.toml), so unsupported streams fail here.
-    pub fn open(
-        source: Box<dyn MediaSource>,
+    fn open(
+        stream: MediaSourceStream<'static>,
         mime_type: Option<&str>,
         uri: &str,
     ) -> anyhow::Result<Self> {
@@ -60,7 +148,6 @@ impl TrackDecoder {
             hint.with_extension(extension);
         }
 
-        let stream = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
         let reader = symphonia::default::get_probe()
             .probe(
                 &hint,
@@ -100,27 +187,44 @@ impl TrackDecoder {
             reader,
             decoder,
             track_id,
-            format: StreamFormat {
+            format: StreamFormat::pcm(
                 sample_rate,
-                channels: u16::try_from(channels).context("too many channels")?,
+                u16::try_from(channels).context("too many channels")?,
                 bits_per_sample,
-            },
+            ),
             duration_seconds,
             samples: Vec::new(),
             skip_frames: 0,
         })
     }
 
-    pub fn format(&self) -> StreamFormat {
+    fn format(&self) -> StreamFormat {
         self.format
     }
 
-    pub fn duration_seconds(&self) -> Option<u64> {
+    fn duration_seconds(&self) -> Option<u64> {
         self.duration_seconds
     }
 
-    /// Decodes the next block of interleaved samples; `None` at the end.
-    pub fn next_block(&mut self) -> anyhow::Result<Option<&[i32]>> {
+    fn description(&self) -> String {
+        let codec = self.decoder.codec_info().short_name;
+        let rate = sample_rate_label(self.format.sample_rate);
+        match codec {
+            // Lossy codecs have no bit depth of their own.
+            "aac" | "mp1" | "mp2" | "mp3" => format!("{} {rate}", codec.to_uppercase()),
+            "vorbis" => format!("Vorbis {rate}"),
+            _ => {
+                let name = if codec.starts_with("pcm") {
+                    "PCM".to_owned()
+                } else {
+                    codec.to_uppercase()
+                };
+                format!("{name} {}-bit {rate}", self.format.bits_per_sample)
+            }
+        }
+    }
+
+    fn next_block(&mut self) -> anyhow::Result<Option<&[i32]>> {
         loop {
             let packet = match self.reader.next_packet() {
                 Ok(Some(packet)) => packet,
@@ -170,7 +274,7 @@ impl TrackDecoder {
     }
 
     /// Seeks to `seconds`, sample-accurately. Returns the position reached.
-    pub fn seek(&mut self, seconds: u64) -> anyhow::Result<u64> {
+    fn seek(&mut self, seconds: u64) -> anyhow::Result<u64> {
         let time = Time::try_new(i64::try_from(seconds)?, 0)
             .ok_or_else(|| anyhow!("seek target out of range"))?;
         let seeked = self
@@ -249,6 +353,7 @@ mod tests {
         assert_eq!(format.sample_rate, 44_100);
         assert_eq!(format.channels, 2);
         assert_eq!(format.bits_per_sample, 16);
+        assert_eq!(decoder.description(), "PCM 16-bit 44.1 kHz");
 
         let mut decoded = Vec::new();
         while let Some(block) = decoder.next_block().unwrap() {
