@@ -13,6 +13,7 @@ Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered
 - **Formats:** FLAC, ALAC, WAV, AIFF, PCM, MP3, AAC-LC (MP4), Ogg Vorbis, and DSD (DSF and DFF, DSD64 to DSD512) as DoP. Mono and stereo only; files with more than two channels are rejected. DST-compressed DFF is not supported.
 - **Browser-based settings page** with a live *Now playing* panel showing the artist, title, duration and format, and why a track could not be played. http://localhost:49494 (default port)
 - **Automatic discovery** on the network via SSDP. Renaming the renderer takes effect immediately.
+- **OpenHome Product and Playlist services.** An OpenHome control point can manage a renderer-owned queue, including insertion, deletion, track selection, repeat, and shuffle. DLNA services remain available for control points that manage their own queue.
 
 ## Quick start
 
@@ -65,7 +66,7 @@ Allow both through the firewall, or control points won't find the renderer.
 |---|---|---|
 | Startup | [src/main.rs](src/main.rs) | Loads `renderer.toml` and starts the player thread, SSDP and the HTTP server. Also handles shutdown and restarts requested from the settings page. |
 | Discovery | [src/ssdp.rs](src/ssdp.rs), [src/net.rs](src/net.rs) | Announces the renderer on the network (`ssdp:alive`/`byebye`) and answers control points' `M-SEARCH` requests. |
-| UPnP services | [src/upnp/](src/upnp/) | Device description XML, SOAP request handling, and the three MediaRenderer services. **AVTransport** handles what to play and play/pause/stop/seek/next-track. **ConnectionManager** advertises the formats the renderer accepts. **RenderingControl** is minimal, with no volume, which keeps output bit-perfect. GENA eventing pushes `LastChange` updates to subscribers. |
+| UPnP services | [src/upnp/](src/upnp/) | Device description XML, SOAP request handling, and the DLNA MediaRenderer and OpenHome Product/Playlist services. **AVTransport** handles what to play and play/pause/stop/seek/next-track. **ConnectionManager** advertises the formats the renderer accepts. **RenderingControl** is minimal, with no volume, which keeps output bit-perfect. GENA eventing pushes DLNA `LastChange` and OpenHome playlist property updates to subscribers. |
 | Track metadata | [src/didl.rs](src/didl.rs), [src/xml.rs](src/xml.rs) | Parses the DIDL-Lite metadata the control point sends (title, artist, album, duration, MIME type) and checks that the format is supported. |
 | Transport state | [src/renderer.rs](src/renderer.rs) | The single source of truth for what's loaded, what's queued next, the play state and the position. Every change is broadcast through a `watch` channel, so eventing, SSDP and the settings page all stay in sync. |
 | Audio engine | [src/audio/](src/audio/) | `source.rs` streams the track over HTTP with 8 MB of read-ahead and supports seeking by byte range. `decoder.rs` decodes with Symphonia into MSB-aligned `i32` samples, and hands DSF and DFF files to `dsd_decoder.rs`, which packs them as DoP. `failure.rs` turns playback failures into the messages shown on the settings page. `player.rs` runs the playback thread and handles the gapless switch to the next track. `output.rs` defines the interface shared by the platform backends in `windows/` (WASAPI, ASIO) and `linux/` (ALSA). |
@@ -121,7 +122,8 @@ output_device = "Speakers (HIFI USB AUDIO)"
 - No volume control. Use the DAC's or amplifier's own volume.
 - A change of sample rate or bit depth between tracks needs the device reopened, which leaves a short gap. Tracks of the same format play with no gap.
 - Mono and stereo only.
-- No OpenHome playlist service yet. The control point manages the play queue.
+- The OpenHome playlist is held in memory and is cleared when the renderer restarts.
+- OpenHome Time, Info, Volume, and Radio services are not implemented.
 
 ---
 

@@ -1,36 +1,41 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#101820">
-    <title>Renderer Settings</title>
-    <link rel="stylesheet" href="/assets/styles.css">
-    <script src="/assets/app.js" defer></script>
-  </head>
-  <body>
-    <main class="shell">
-      <header class="page-header">
-        <div class="brand-mark" aria-hidden="true">R</div>
-        <div>
-          <div class="brand-line">
-            <p class="eyebrow">DLNA MUSIC RENDERER</p>
-            <p class="app-version">Version: <span id="app-version">...</span></p>
-          </div>
-          <h1>Renderer settings</h1>
-          <p class="intro">Configure how this renderer appears and where it plays audio.</p>
-        </div>
-      </header>
 
-      <form id="settings-form" class="settings-card">
-        <section class="settings-section" aria-labelledby="identity-heading">
-          <div class="section-heading">
-            <span class="step">01</span>
-            <div>
-              <h2 id="identity-heading">Renderer identity</h2>
-              <p>Choose the name and network port used by DLNA control points.</p>
-            </div>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <title>Renderer Settings</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+
+<body>
+  <main class="shell">
+    <header class="page-header">
+      <div class="brand-mark" aria-hidden="true">R</div>
+      <div>
+        <div class="brand-line">
+          <p class="eyebrow">DLNA MUSIC RENDERER</p>
+          <p class="app-version">Version: <span id="app-version">...</span></p>
+        </div>
+        <h1>Renderer settings</h1>
+        <p class="intro">Configure how this renderer is shown to a controller and where it plays audio.</p>
+      </div>
+    </header>
+
+    <form id="settings-form" class="settings-card">
+      <section class="settings-section" aria-labelledby="identity-heading">
+        <div class="section-heading">
+          <span class="step">01</span>
+          <div>
+            <h2 id="identity-heading">Renderer identity</h2>
+            <p>Choose the name and network port used by DLNA control points.</p>
           </div>
+          <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="identity-panel"
+            aria-label="Expand Renderer identity">&#9654;</button>
+        </div>
+        <div class="panel-body" id="identity-panel" hidden>
           <div class="field-grid">
             <label class="field">
               <span>Renderer name</span>
@@ -43,16 +48,20 @@
               <small>Default: <span id="default-port">49494</span>. Port changes require a restart.</small>
             </label>
           </div>
-        </section>
+        </div>
+      </section>
 
-        <section class="settings-section" aria-labelledby="audio-heading">
-          <div class="section-heading">
-            <span class="step">02</span>
-            <div>
-              <h2 id="audio-heading">Audio output</h2>
-              <p>Select an available audio backend and device on this computer.</p>
-            </div>
+      <section class="settings-section" aria-labelledby="audio-heading">
+        <div class="section-heading">
+          <span class="step">02</span>
+          <div>
+            <h2 id="audio-heading">Audio output</h2>
+            <p>Select an available audio backend and device on this computer.</p>
           </div>
+          <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="audio-panel"
+            aria-label="Expand Audio output">&#9654;</button>
+        </div>
+        <div class="panel-body" id="audio-panel" hidden>
           <div class="field-grid">
             <label class="field">
               <span>Audio backend</span>
@@ -66,73 +75,83 @@
             </label>
           </div>
           <p class="device-count" id="device-count" aria-live="polite"></p>
-        </section>
+        </div>
+      </section>
 
-        <section class="settings-section" aria-labelledby="now-playing-heading">
-          <div class="section-heading">
-            <span class="step" aria-hidden="true">&#9654;</span>
+      <section class="settings-section" aria-labelledby="now-playing-heading">
+        <div class="section-heading">
+          <span class="step" aria-hidden="true">&#9654;</span>
+          <div>
+            <h2 id="now-playing-heading">Now playing</h2>
+            <p>Audio track now playing on this renderer.</p>
+          </div>
+        </div>
+        <div class="now-playing">
+          <p id="now-playing-state" class="now-playing-state">Nothing playing</p>
+          <dl class="now-playing-details">
             <div>
-              <h2 id="now-playing-heading">Now playing</h2>
-              <p>The track a control point is playing on this renderer.</p>
+              <dt>Artist</dt>
+              <dd id="now-playing-artist">&mdash;</dd>
             </div>
-          </div>
-          <div class="now-playing">
-            <p id="now-playing-state" class="now-playing-state">Nothing playing</p>
-            <dl class="now-playing-details">
-              <div>
-                <dt>Artist</dt>
-                <dd id="now-playing-artist">&mdash;</dd>
-              </div>
-              <div>
-                <dt>Track Title</dt>
-                <dd id="now-playing-title">&mdash;</dd>
-              </div>
-              <div>
-                <dt>Track Duration</dt>
-                <dd id="now-playing-duration">&mdash;</dd>
-              </div>
-              <div>
-                <dt>Format</dt>
-                <dd id="now-playing-format">&mdash;</dd>
-              </div>
-            </dl>
-            <p id="now-playing-error" class="now-playing-error" role="alert" hidden></p>
-          </div>
-        </section>
+            <div>
+              <dt>Track Title</dt>
+              <dd id="now-playing-title">&mdash;</dd>
+            </div>
+            <div>
+              <dt>Track Duration</dt>
+              <dd id="now-playing-duration">&mdash;</dd>
+            </div>
+            <div>
+              <dt>Format</dt>
+              <dd id="now-playing-format">&mdash;</dd>
+            </div>
+          </dl>
+          <p id="now-playing-error" class="now-playing-error" role="alert" hidden></p>
+        </div>
+      </section>
 
-        <section class="settings-section" aria-labelledby="formats-heading">
-          <div class="section-heading">
-            <span class="step">03</span>
-            <div>
-              <h2 id="formats-heading">Supported Formats/Codecs</h2>
-              <p>Formats and codecs available in this build.</p>
-            </div>
+      <section class="settings-section" aria-labelledby="formats-heading">
+        <div class="section-heading">
+          <span class="step">03</span>
+          <div>
+            <h2 id="formats-heading">Supported Formats/Codecs</h2>
+            <p>Formats and codecs available in this build.</p>
           </div>
+          <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="formats-panel"
+            aria-label="Expand Supported Formats/Codecs">&#9654;</button>
+        </div>
+        <div class="panel-body" id="formats-panel" hidden>
           <ul id="supported-formats" class="format-list"></ul>
-        </section>
+        </div>
+      </section>
 
-        <footer class="form-footer">
-          <p class="save-note">Port and audio changes are saved to the configuration file and apply after restarting the renderer.</p>
-          <div class="form-actions">
-            <p id="status" class="status" role="status" aria-live="polite"></p>
-            <div class="button-group">
-              <button id="save-button" type="submit">
-                <span>Save Configuration</span>
-                <span aria-hidden="true">&rarr;</span>
-              </button>
-              <button id="restart-button" class="secondary-button" type="button">
-                <span>Restart Renderer</span>
-              </button>
-              <button id="shutdown-button" class="danger-button" type="button">
-                <span>Shutdown Renderer</span>
-              </button>
-            </div>
-            <p class="copyright">Copyright 2026 IMD Technology Services, LLC</p>
+      <footer class="form-footer">
+        <p class="save-note">Port and audio changes are saved to the configuration file and apply after restarting the
+          renderer.</p>
+        <div class="form-actions">
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+          <div class="button-group">
+            <button id="save-button" type="submit">
+              <span>Save Configuration</span>
+              <span aria-hidden="true">&rarr;</span>
+            </button>
+            <button id="restart-button" class="secondary-button" type="button">
+              <span>Restart Renderer</span>
+            </button>
+            <button id="shutdown-button" class="danger-button" type="button">
+              <span>Shutdown Renderer</span>
+            </button>
           </div>
-        </footer>
-      </form>
+          <p class="copyright">Copyright 2026 IMD Technology Services, LLC</p>
+        </div>
+      </footer>
+    </form>
 
-      <p class="footer-note">Settings are stored in a file <code>renderer.toml</code> in <code>%LOCALAPPDATA%\dlna_music_renderer</code> on Windows, or <code>~/.config/dlna_music_renderer</code> on Linux.</p>
-    </main>
-  </body>
+    <p class="footer-note">Settings are stored in a file <code>renderer.toml</code> in
+      <code>%LOCALAPPDATA%\dlna_music_renderer</code> on Windows, or <code>~/.config/dlna_music_renderer</code> on
+      Linux.
+    </p>
+  </main>
+</body>
+
 </html>

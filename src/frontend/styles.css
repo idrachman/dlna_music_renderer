@@ -143,6 +143,41 @@ h2 {
   margin-bottom: 0;
 }
 
+.section-heading > div {
+  flex: 1 1 auto;
+}
+
+.panel-toggle {
+  width: 34px;
+  min-height: 34px;
+  flex: 0 0 34px;
+  padding: 0;
+  border: 1px solid #cddbd3;
+  border-radius: 9px;
+  background: #fff;
+  color: #285545;
+  font-size: 12px;
+  transition: transform 160ms ease, background 140ms ease;
+}
+
+.panel-toggle:hover {
+  background: #edf4ef;
+  transform: none;
+}
+
+.panel-toggle[aria-expanded="true"],
+.panel-toggle[aria-expanded="true"]:hover {
+  transform: rotate(90deg);
+}
+
+.panel-body[hidden] {
+  display: none;
+}
+
+.settings-section:has(.panel-body[hidden]) .section-heading {
+  margin-bottom: 0;
+}
+
 .field-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

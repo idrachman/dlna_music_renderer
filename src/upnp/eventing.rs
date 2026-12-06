@@ -25,7 +25,10 @@ use tokio::{
 use tracing::{debug, info};
 use uuid::Uuid;
 
-use super::{AppState, Service, av_transport, connection_manager, rendering_control};
+use super::{
+    AppState, OpenHomePlaylist, Service, av_transport, connection_manager, openhome_product,
+    rendering_control,
+};
 use crate::{
     renderer::{Renderer, TransportSnapshot},
     xml,
@@ -70,13 +73,15 @@ struct Subscription {
 
 pub struct EventHub {
     renderer: Arc<Renderer>,
+    openhome_playlist: Arc<OpenHomePlaylist>,
     subscriptions: Mutex<HashMap<String, Subscription>>,
 }
 
 impl EventHub {
-    pub fn new(renderer: Arc<Renderer>) -> Arc<Self> {
+    pub fn new(renderer: Arc<Renderer>, openhome_playlist: Arc<OpenHomePlaylist>) -> Arc<Self> {
         Arc::new(Self {
             renderer,
+            openhome_playlist,
             subscriptions: Mutex::new(HashMap::new()),
         })
     }
@@ -155,6 +160,17 @@ impl EventHub {
     }
 
     fn initial_event(&self, service: Service) -> String {
+        if service == Service::OpenHomeProduct {
+            return property_set(&openhome_product::evented_properties(&self.renderer));
+        }
+        if service == Service::OpenHomePlaylist {
+            return property_set(
+                &self
+                    .openhome_playlist
+                    .snapshot()
+                    .evented_properties(&self.renderer.snapshot()),
+            );
+        }
         match evented_values(service, &self.renderer.snapshot()) {
             Some(values) => last_change_event(service, &values),
             None => property_set(&connection_manager::evented_properties()),
@@ -166,6 +182,9 @@ impl EventHub {
     pub async fn run(self: Arc<Self>) {
         let mut changes = self.renderer.subscribe();
         let mut previous = changes.borrow_and_update().clone();
+        let mut playlist_changes = self.openhome_playlist.subscribe();
+        let mut previous_playlist = self.openhome_playlist.snapshot();
+        let mut names = self.renderer.subscribe_friendly_name();
         let mut sweep = tokio::time::interval(EXPIRY_SWEEP_INTERVAL);
 
         loop {
@@ -175,6 +194,15 @@ impl EventHub {
                         return;
                     }
                     let current = changes.borrow_and_update().clone();
+                    if let Err(error) =
+                        self.openhome_playlist.observe_transport(&previous, &current)
+                    {
+                        tracing::warn!(
+                            code = error.code,
+                            description = error.description,
+                            "could not queue the next OpenHome playlist track"
+                        );
+                    }
                     for service in [Service::AvTransport, Service::RenderingControl] {
                         let (Some(before), Some(after)) = (
                             evented_values(service, &previous),
@@ -191,8 +219,42 @@ impl EventHub {
                             self.publish(service, &last_change_event(service, &changed));
                         }
                     }
+                    let before_openhome =
+                        previous_playlist.evented_properties(&previous);
+                    let after_openhome = previous_playlist.evented_properties(&current);
+                    let changed = changed_properties(&before_openhome, &after_openhome);
+                    if !changed.is_empty() {
+                        self.publish(
+                            Service::OpenHomePlaylist,
+                            &property_set(&changed),
+                        );
+                    }
                     previous = current;
                     sleep(MODERATION_INTERVAL).await;
+                }
+                changed = playlist_changes.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    let current_playlist = self.openhome_playlist.snapshot();
+                    let transport = self.renderer.snapshot();
+                    let before = previous_playlist.evented_properties(&transport);
+                    let after = current_playlist.evented_properties(&transport);
+                    let changed = changed_properties(&before, &after);
+                    if !changed.is_empty() {
+                        self.publish(Service::OpenHomePlaylist, &property_set(&changed));
+                    }
+                    previous_playlist = current_playlist;
+                }
+                changed = names.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    let name = names.borrow_and_update().clone();
+                    self.publish(
+                        Service::OpenHomeProduct,
+                        &property_set(&[("ProductName", name)]),
+                    );
                 }
                 _ = sweep.tick() => Self::remove_expired(&mut self.subscriptions()),
             }
@@ -206,8 +268,21 @@ fn evented_values(service: Service, snapshot: &TransportSnapshot) -> Option<Vec<
     match service {
         Service::AvTransport => Some(av_transport::last_change_values(snapshot)),
         Service::RenderingControl => Some(rendering_control::last_change_values(snapshot)),
-        Service::ConnectionManager => None,
+        Service::ConnectionManager | Service::OpenHomePlaylist | Service::OpenHomeProduct => None,
     }
+}
+
+fn changed_properties(
+    before: &[(&'static str, String)],
+    after: &[(&'static str, String)],
+) -> Vec<(&'static str, String)> {
+    let mut changed = Vec::new();
+    for ((before_name, before_value), (after_name, after_value)) in before.iter().zip(after) {
+        if before_name == after_name && before_value != after_value {
+            changed.push((*after_name, after_value.clone()));
+        }
+    }
+    changed
 }
 
 fn property_set(properties: &[(&str, String)]) -> String {

@@ -235,3 +235,25 @@ initialize();
 refreshNowPlaying();
 setInterval(refreshNowPlaying, NOW_PLAYING_INTERVAL_MS);
 document.addEventListener("visibilitychange", refreshNowPlaying);
+
+function setPanel(toggle, open) {
+  const panel = document.getElementById(toggle.getAttribute("aria-controls"));
+  const label = toggle.getAttribute("aria-label").replace(/^(Expand|Collapse) /, "");
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.setAttribute("aria-label", `${open ? "Collapse" : "Expand"} ${label}`);
+  panel.hidden = !open;
+}
+
+document.querySelectorAll(".panel-toggle").forEach((toggle) => {
+  toggle.addEventListener("click", () => {
+    setPanel(toggle, toggle.getAttribute("aria-expanded") !== "true");
+  });
+});
+
+// A collapsed panel must not block form validation: reveal it when a field inside is invalid.
+form.addEventListener("invalid", (event) => {
+  const panel = event.target.closest(".panel-body");
+  if (panel && panel.hidden) {
+    setPanel(document.querySelector(`[aria-controls="${panel.id}"]`), true);
+  }
+}, true);

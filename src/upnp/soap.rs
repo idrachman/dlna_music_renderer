@@ -34,6 +34,8 @@ impl UpnpError {
     pub const INVALID_PRESET_NAME: Self = Self::new(701, "Invalid Name");
     // ConnectionManager
     pub const INVALID_CONNECTION: Self = Self::new(706, "Invalid connection reference");
+    // OpenHome Playlist
+    pub const PLAYLIST_FULL: Self = Self::new(801, "Playlist is full");
 }
 
 /// A parsed action invocation.

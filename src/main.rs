@@ -53,12 +53,18 @@ async fn main() -> anyhow::Result<()> {
         config_path.clone(),
     ));
 
-    let events = upnp::EventHub::new(Arc::clone(&renderer));
+    let openhome_playlist = upnp::OpenHomePlaylist::new(Arc::clone(&renderer));
+    let events = upnp::EventHub::new(Arc::clone(&renderer), Arc::clone(&openhome_playlist));
     tokio::spawn(Arc::clone(&events).run());
 
     let (exit_tx, exit_rx) = watch::channel(None);
     let mut graceful_exit_rx = exit_rx.clone();
-    let app = upnp::router(Arc::clone(&renderer), events).merge(frontend::router(
+    let app = upnp::router(
+        Arc::clone(&renderer),
+        events,
+        Arc::clone(&openhome_playlist),
+    )
+    .merge(frontend::router(
         Arc::clone(&renderer),
         Arc::clone(&shared_config),
         config_path,

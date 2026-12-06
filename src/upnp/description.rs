@@ -8,7 +8,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use super::{AppState, DEVICE_TYPE, Service, av_transport, connection_manager, rendering_control};
+use super::{
+    AppState, DEVICE_TYPE, Service, av_transport, connection_manager, openhome_playlist,
+    openhome_product, rendering_control,
+};
 use crate::xml;
 
 #[derive(Clone, Copy)]
@@ -126,17 +129,30 @@ pub fn service_description(service: Service) -> Response {
             connection_manager::ACTIONS,
             connection_manager::STATE_VARIABLES,
         ),
+        Service::OpenHomePlaylist => (
+            openhome_playlist::ACTIONS,
+            openhome_playlist::STATE_VARIABLES,
+        ),
+        Service::OpenHomeProduct => (openhome_product::ACTIONS, openhome_product::STATE_VARIABLES),
     };
-    xml_response(scpd(actions, variables))
+    let minor_version = if matches!(
+        service,
+        Service::OpenHomePlaylist | Service::OpenHomeProduct
+    ) {
+        1
+    } else {
+        0
+    };
+    xml_response(scpd(actions, variables, minor_version))
 }
 
-fn scpd(actions: &[ActionSpec], variables: &[StateVariable]) -> String {
+fn scpd(actions: &[ActionSpec], variables: &[StateVariable], minor_version: u8) -> String {
     let mut out = String::from(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <scpd xmlns="urn:schemas-upnp-org:service-1-0">
-<specVersion><major>1</major><minor>0</minor></specVersion>
-<actionList>"#,
+<specVersion><major>1</major><minor>"#,
     );
+    let _ = write!(out, "{minor_version}</minor></specVersion>\n<actionList>");
     for action in actions {
         let _ = write!(out, "<action><name>{}</name><argumentList>", action.name);
         for (name, direction, related) in action.args {
@@ -181,8 +197,10 @@ fn scpd(actions: &[ActionSpec], variables: &[StateVariable]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{av_transport, connection_manager, rendering_control};
-    use super::{ActionSpec, StateVariable};
+    use super::super::{
+        av_transport, connection_manager, openhome_playlist, openhome_product, rendering_control,
+    };
+    use super::{ActionSpec, StateVariable, scpd};
 
     /// Every argument must point at a declared state variable, or strict
     /// control points will reject the whole service.
@@ -209,5 +227,29 @@ mod tests {
             connection_manager::ACTIONS,
             connection_manager::STATE_VARIABLES,
         );
+        assert_consistent(
+            openhome_playlist::ACTIONS,
+            openhome_playlist::STATE_VARIABLES,
+        );
+        assert_consistent(openhome_product::ACTIONS, openhome_product::STATE_VARIABLES);
+    }
+
+    #[test]
+    fn openhome_service_descriptions_include_required_actions_and_version() {
+        let playlist = scpd(
+            openhome_playlist::ACTIONS,
+            openhome_playlist::STATE_VARIABLES,
+            1,
+        );
+        assert!(playlist.contains("<minor>1</minor>"));
+        assert!(playlist.contains("<name>Insert</name>"));
+        assert!(playlist.contains("<name>IdArrayChanged</name>"));
+
+        let product = scpd(
+            openhome_product::ACTIONS,
+            openhome_product::STATE_VARIABLES,
+            1,
+        );
+        assert!(product.contains("<name>SourceXml</name>"));
     }
 }

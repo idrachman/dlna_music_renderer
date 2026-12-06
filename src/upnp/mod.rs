@@ -4,6 +4,8 @@ mod av_transport;
 mod connection_manager;
 mod description;
 mod eventing;
+mod openhome_playlist;
+mod openhome_product;
 mod rendering_control;
 mod soap;
 
@@ -18,6 +20,7 @@ use axum::{
 };
 
 pub use eventing::EventHub;
+pub use openhome_playlist::OpenHomePlaylist;
 
 use crate::renderer::Renderer;
 
@@ -39,13 +42,17 @@ pub enum Service {
     AvTransport,
     RenderingControl,
     ConnectionManager,
+    OpenHomePlaylist,
+    OpenHomeProduct,
 }
 
 impl Service {
-    pub const ALL: [Service; 3] = [
+    pub const ALL: [Service; 5] = [
         Service::AvTransport,
         Service::RenderingControl,
         Service::ConnectionManager,
+        Service::OpenHomeProduct,
+        Service::OpenHomePlaylist,
     ];
 
     fn name(self) -> &'static str {
@@ -53,6 +60,8 @@ impl Service {
             Self::AvTransport => "AVTransport",
             Self::RenderingControl => "RenderingControl",
             Self::ConnectionManager => "ConnectionManager",
+            Self::OpenHomePlaylist => "OpenHome/Playlist",
+            Self::OpenHomeProduct => "OpenHome/Product",
         }
     }
 
@@ -61,23 +70,41 @@ impl Service {
             Self::AvTransport => "urn:schemas-upnp-org:service:AVTransport:1",
             Self::RenderingControl => "urn:schemas-upnp-org:service:RenderingControl:1",
             Self::ConnectionManager => "urn:schemas-upnp-org:service:ConnectionManager:1",
+            Self::OpenHomePlaylist => "urn:av-openhome-org:service:Playlist:1",
+            Self::OpenHomeProduct => "urn:av-openhome-org:service:Product:1",
         }
     }
 
     fn service_id(self) -> String {
-        format!("urn:upnp-org:serviceId:{}", self.name())
+        match self {
+            Self::OpenHomePlaylist => "urn:av-openhome-org:serviceId:Playlist".to_owned(),
+            Self::OpenHomeProduct => "urn:av-openhome-org:serviceId:Product".to_owned(),
+            _ => format!("urn:upnp-org:serviceId:{}", self.name()),
+        }
     }
 
     fn scpd_path(self) -> String {
-        format!("/{}/scpd.xml", self.name())
+        match self {
+            Self::OpenHomePlaylist => "/OpenHome/Playlist/scpd.xml".to_owned(),
+            Self::OpenHomeProduct => "/OpenHome/Product/scpd.xml".to_owned(),
+            _ => format!("/{}/scpd.xml", self.name()),
+        }
     }
 
     fn control_path(self) -> String {
-        format!("/{}/control", self.name())
+        match self {
+            Self::OpenHomePlaylist => "/OpenHome/Playlist/control".to_owned(),
+            Self::OpenHomeProduct => "/OpenHome/Product/control".to_owned(),
+            _ => format!("/{}/control", self.name()),
+        }
     }
 
     fn event_path(self) -> String {
-        format!("/{}/event", self.name())
+        match self {
+            Self::OpenHomePlaylist => "/OpenHome/Playlist/event".to_owned(),
+            Self::OpenHomeProduct => "/OpenHome/Product/event".to_owned(),
+            _ => format!("/{}/event", self.name()),
+        }
     }
 }
 
@@ -85,9 +112,14 @@ impl Service {
 pub struct AppState {
     pub renderer: Arc<Renderer>,
     pub events: Arc<EventHub>,
+    pub openhome_playlist: Arc<OpenHomePlaylist>,
 }
 
-pub fn router(renderer: Arc<Renderer>, events: Arc<EventHub>) -> Router {
+pub fn router(
+    renderer: Arc<Renderer>,
+    events: Arc<EventHub>,
+    openhome_playlist: Arc<OpenHomePlaylist>,
+) -> Router {
     let mut router = Router::new().route(DESCRIPTION_PATH, get(description::device_description));
 
     for service in Service::ALL {
@@ -114,7 +146,11 @@ pub fn router(renderer: Arc<Renderer>, events: Arc<EventHub>) -> Router {
             );
     }
 
-    router.with_state(AppState { renderer, events })
+    router.with_state(AppState {
+        renderer,
+        events,
+        openhome_playlist,
+    })
 }
 
 fn control(service: Service, state: &AppState, body: &str) -> Response {
@@ -130,6 +166,8 @@ fn control(service: Service, state: &AppState, body: &str) -> Response {
         Service::AvTransport => av_transport::invoke(&state.renderer, &request),
         Service::RenderingControl => rendering_control::invoke(&request),
         Service::ConnectionManager => connection_manager::invoke(&state.renderer, &request),
+        Service::OpenHomePlaylist => state.openhome_playlist.invoke(&request),
+        Service::OpenHomeProduct => openhome_product::invoke(&state.renderer, &request),
     };
     match result {
         Ok(outputs) => soap::response(service, &request.action, &outputs),
@@ -137,5 +175,32 @@ fn control(service: Service, state: &AppState, body: &str) -> Response {
             tracing::debug!(action = %request.action, code = error.code, "UPnP action failed");
             soap::fault(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Service;
+
+    #[test]
+    fn openhome_services_are_registered_for_discovery_and_control() {
+        assert!(Service::ALL.contains(&Service::OpenHomeProduct));
+        assert!(Service::ALL.contains(&Service::OpenHomePlaylist));
+        assert_eq!(
+            Service::OpenHomeProduct.urn(),
+            "urn:av-openhome-org:service:Product:1"
+        );
+        assert_eq!(
+            Service::OpenHomePlaylist.urn(),
+            "urn:av-openhome-org:service:Playlist:1"
+        );
+        assert_eq!(
+            Service::OpenHomePlaylist.control_path(),
+            "/OpenHome/Playlist/control"
+        );
+        assert_eq!(
+            Service::OpenHomePlaylist.event_path(),
+            "/OpenHome/Playlist/event"
+        );
     }
 }
