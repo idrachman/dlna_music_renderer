@@ -65,12 +65,16 @@ pub enum AudioBackend {
     Asio,
     /// Linux. Use a `hw:` device for bit-perfect output.
     Alsa,
+    /// macOS CoreAudio output.
+    CoreAudio,
 }
 
 impl Default for AudioBackend {
     fn default() -> Self {
         if cfg!(windows) {
             Self::Wasapi
+        } else if cfg!(target_os = "macos") {
+            Self::CoreAudio
         } else {
             Self::Alsa
         }
@@ -84,6 +88,7 @@ impl AudioBackend {
             Self::Wasapi => "wasapi",
             Self::Asio => "asio",
             Self::Alsa => "alsa",
+            Self::CoreAudio => "coreaudio",
         }
     }
 }
@@ -151,6 +156,18 @@ impl Config {
                 config.friendly_name = DEFAULT_FRIENDLY_NAME.to_owned();
                 dirty = true;
             }
+        }
+
+        let platform_backend = AudioBackend::default();
+        if config.audio.backend != platform_backend {
+            warn!(
+                from = config.audio.backend.config_name(),
+                to = platform_backend.config_name(),
+                "audio backend is not available for this platform; using the platform default"
+            );
+            config.audio.backend = platform_backend;
+            config.audio.output_device = None;
+            dirty = true;
         }
 
         if dirty {
@@ -235,5 +252,25 @@ mod tests {
         assert!(uuid::Uuid::parse_str(&first.uuid).is_ok());
         assert_eq!(first.uuid, second.uuid);
         assert!(saved.contains(&first.uuid));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn migrates_linux_backend_and_device_to_macos_default() {
+        let path = std::env::temp_dir().join(format!("renderer-{}.toml", uuid::Uuid::new_v4()));
+        std::fs::write(
+            &path,
+            r#"
+[audio]
+backend = "alsa"
+output_device = "hw:CARD=DAC,DEV=0"
+"#,
+        )
+        .unwrap();
+
+        let config = Config::load_or_create(&path).unwrap();
+        assert_eq!(config.audio.backend, super::AudioBackend::CoreAudio);
+        assert_eq!(config.audio.output_device, None);
+        std::fs::remove_file(&path).unwrap();
     }
 }

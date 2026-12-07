@@ -69,6 +69,7 @@ pub fn dsd_rate_label(rate: u32) -> String {
 }
 
 /// How one sample is stored in a device buffer. All layouts are little-endian.
+#[cfg(any(windows, target_os = "linux"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceSample {
     /// 16-bit.
@@ -83,6 +84,7 @@ pub enum DeviceSample {
     S32,
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 impl DeviceSample {
     /// Preference order when choosing a device layout: the source's own
     /// width first, then wider containers.
@@ -148,6 +150,7 @@ impl DeviceSample {
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 impl fmt::Display for DeviceSample {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -162,7 +165,9 @@ impl fmt::Display for DeviceSample {
 
 #[cfg(test)]
 mod tests {
-    use super::{DeviceSample, dsd_rate_label, sample_rate_label};
+    #[cfg(any(windows, target_os = "linux"))]
+    use super::DeviceSample;
+    use super::{dsd_rate_label, sample_rate_label};
 
     #[test]
     fn sample_rates_are_shown_in_khz_without_trailing_zeros() {
@@ -180,12 +185,14 @@ mod tests {
         assert_eq!(dsd_rate_label(22_579_200), "DSD512");
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     fn packed(layout: DeviceSample, sample: i32) -> Vec<u8> {
         let mut out = Vec::new();
         layout.pack(&[sample], &mut out);
         out
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn sixteen_bit_source_is_preserved_in_every_layout() {
         let source: i16 = -12_345;
@@ -207,6 +214,7 @@ mod tests {
         assert_eq!(packed(DeviceSample::S32, carried), carried.to_le_bytes());
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn twenty_four_bit_source_is_preserved() {
         let source: i32 = -0x12_3456; // fits in 24 bits

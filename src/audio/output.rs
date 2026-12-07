@@ -1,5 +1,6 @@
 //! The output interface shared by all backends, and backend selection.
-//! Backends live in `audio::windows` (WASAPI, ASIO) and `audio::linux` (ALSA).
+//! Backends live in `audio::windows` (WASAPI, ASIO), `audio::linux` (ALSA),
+//! and `audio::macos` (CoreAudio).
 //!
 //! Every backend opens the device at the stream's own sample rate and a
 //! sample layout with room for every source bit, and writes samples
@@ -8,6 +9,8 @@
 
 #[cfg(target_os = "linux")]
 use super::linux::alsa;
+#[cfg(target_os = "macos")]
+use super::macos::core_audio;
 #[cfg(all(windows, feature = "asio"))]
 use super::windows::asio;
 #[cfg(windows)]
@@ -48,6 +51,9 @@ pub fn available_backends() -> Vec<AudioBackend> {
     }
     if cfg!(target_os = "linux") {
         backends.push(AudioBackend::Alsa);
+    }
+    if cfg!(target_os = "macos") {
+        backends.push(AudioBackend::CoreAudio);
     }
     backends
 }
@@ -140,6 +146,17 @@ fn open_backend(
                 bail!("ALSA output is only available on Linux")
             }
         }
+        AudioBackend::CoreAudio => {
+            #[cfg(target_os = "macos")]
+            {
+                core_audio::open(device, format)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (device, format);
+                bail!("CoreAudio output is only available on macOS")
+            }
+        }
     }
 }
 
@@ -174,6 +191,16 @@ pub fn list_devices(backend: AudioBackend) -> anyhow::Result<Vec<DeviceInfo>> {
             #[cfg(not(target_os = "linux"))]
             {
                 bail!("ALSA output is only available on Linux")
+            }
+        }
+        AudioBackend::CoreAudio => {
+            #[cfg(target_os = "macos")]
+            {
+                core_audio::list_devices()
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                bail!("CoreAudio output is only available on macOS")
             }
         }
     }

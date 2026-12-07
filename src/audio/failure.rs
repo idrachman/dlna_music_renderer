@@ -6,13 +6,15 @@
 
 use std::fmt;
 
+#[cfg(any(windows, target_os = "linux"))]
 use super::format::{StreamFormat, dsd_rate_label, sample_rate_label};
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 use super::output::RateSupport;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaybackError {
     /// The device does not take the track's sample rate.
+    #[cfg(any(windows, target_os = "linux"))]
     RateNotSupported {
         device: String,
         format: StreamFormat,
@@ -20,41 +22,36 @@ pub enum PlaybackError {
         highest: Option<u32>,
     },
     /// The device takes the rate, but not enough bits per sample.
+    #[cfg(any(windows, target_os = "linux"))]
     BitDepthNotSupported {
         device: String,
         format: StreamFormat,
         /// The most bits the device takes, when known.
         highest: Option<u16>,
     },
-    ChannelsNotSupported {
-        device: String,
-        channels: u16,
-    },
+    #[cfg(any(windows, target_os = "linux"))]
+    ChannelsNotSupported { device: String, channels: u16 },
     /// The device refused the format, for no reason that could be narrowed down.
+    #[cfg(any(windows, target_os = "linux"))]
     FormatNotSupported {
         device: String,
         format: StreamFormat,
     },
     /// Another application holds the device in exclusive mode.
-    DeviceInUse {
-        device: String,
-    },
-    DeviceNotFound {
-        device: String,
-    },
+    #[cfg(any(windows, target_os = "linux"))]
+    DeviceInUse { device: String },
+    #[cfg(any(windows, target_os = "linux"))]
+    DeviceNotFound { device: String },
     /// The file could not be opened or is in a format this renderer cannot play.
-    UnsupportedFile {
-        reason: String,
-    },
+    UnsupportedFile { reason: String },
     /// The media server could not be reached or refused the request.
-    MediaServer {
-        reason: String,
-    },
+    MediaServer { reason: String },
 }
 
 impl fmt::Display for PlaybackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(any(windows, target_os = "linux"))]
             Self::RateNotSupported {
                 device,
                 format,
@@ -66,6 +63,7 @@ impl fmt::Display for PlaybackError {
                 sample_rate_label(format.sample_rate),
                 stream_kind(format)
             ),
+            #[cfg(any(windows, target_os = "linux"))]
             Self::RateNotSupported {
                 device,
                 format,
@@ -76,6 +74,7 @@ impl fmt::Display for PlaybackError {
                 sample_rate_label(format.sample_rate),
                 stream_kind(format)
             ),
+            #[cfg(any(windows, target_os = "linux"))]
             Self::BitDepthNotSupported {
                 device,
                 format,
@@ -100,19 +99,23 @@ impl fmt::Display for PlaybackError {
                     ),
                 }
             }
+            #[cfg(any(windows, target_os = "linux"))]
             Self::ChannelsNotSupported { device, channels } => {
                 write!(f, "{device} cannot play {channels} channels")
             }
+            #[cfg(any(windows, target_os = "linux"))]
             Self::FormatNotSupported { device, format } => write!(
                 f,
                 "{device} cannot play {} {} bit-perfectly",
                 sample_rate_label(format.sample_rate),
                 stream_kind(format)
             ),
+            #[cfg(any(windows, target_os = "linux"))]
             Self::DeviceInUse { device } => write!(
                 f,
                 "{device} is in use by another application in exclusive mode"
             ),
+            #[cfg(any(windows, target_os = "linux"))]
             Self::DeviceNotFound { device } => write!(f, "{device} was not found"),
             Self::UnsupportedFile { reason } => write!(f, "Cannot play this file: {reason}"),
             Self::MediaServer { reason } => write!(f, "Media server problem: {reason}"),
@@ -123,6 +126,7 @@ impl fmt::Display for PlaybackError {
 impl std::error::Error for PlaybackError {}
 
 /// `DSD256 over DoP` or `24-bit PCM`.
+#[cfg(any(windows, target_os = "linux"))]
 fn stream_kind(format: &StreamFormat) -> String {
     if format.dop {
         format!("{} over DoP", dsd_rate_label(format.sample_rate * 16))
@@ -144,7 +148,7 @@ pub fn describe(error: &anyhow::Error) -> String {
 /// Works out why a device refused `format`, from what it says it accepts
 /// (`supported`, as probed in stereo). Used by WASAPI, which only says
 /// "unsupported".
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub fn classify_refusal(
     device: &str,
     format: StreamFormat,
@@ -189,12 +193,17 @@ pub fn classify_refusal(
 mod tests {
     use anyhow::Context;
 
-    use super::{PlaybackError, classify_refusal, describe};
+    #[cfg(windows)]
+    use super::classify_refusal;
+    use super::{PlaybackError, describe};
+    #[cfg(windows)]
     use crate::audio::{format::StreamFormat, output::RateSupport};
 
+    #[cfg(windows)]
     const DEVICE: &str = "Speakers (Realtek(R) Audio)";
 
     /// A device that takes 16 and 24 bits at 44.1 to 192 kHz.
+    #[cfg(windows)]
     fn up_to_192k() -> Vec<RateSupport> {
         [44_100, 48_000, 88_200, 96_000, 176_400, 192_000]
             .into_iter()
@@ -205,6 +214,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(windows)]
     fn dop(sample_rate: u32) -> StreamFormat {
         StreamFormat {
             sample_rate,
@@ -214,6 +224,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_dsd_rate_above_the_device_maximum_is_named() {
         let error = classify_refusal(DEVICE, dop(705_600), &up_to_192k());
@@ -224,6 +235,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_pcm_rate_above_the_device_maximum_is_named() {
         let error = classify_refusal(DEVICE, StreamFormat::pcm(352_800, 2, 24), &up_to_192k());
@@ -234,6 +246,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_bit_depth_the_device_lacks_is_named() {
         let error = classify_refusal(DEVICE, StreamFormat::pcm(96_000, 2, 32), &up_to_192k());
@@ -243,6 +256,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_supported_rate_and_depth_point_to_the_channel_count() {
         let error = classify_refusal(DEVICE, StreamFormat::pcm(44_100, 1, 16), &up_to_192k());
@@ -255,6 +269,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn without_probe_results_the_refusal_stays_general() {
         let error = classify_refusal(DEVICE, dop(176_400), &[]);
@@ -266,15 +281,14 @@ mod tests {
 
     #[test]
     fn describe_finds_the_reason_under_added_context() {
-        // Two layers, as a backend refusal has by the time it reaches the player.
-        let error = anyhow::Error::new(PlaybackError::DeviceInUse {
-            device: DEVICE.to_owned(),
+        let error = anyhow::Error::new(PlaybackError::UnsupportedFile {
+            reason: "unsupported test format".to_owned(),
         })
-        .context("opening Speakers in exclusive mode")
-        .context("opening the audio device");
+        .context("opening the media")
+        .context("playing the track");
         assert_eq!(
             describe(&error),
-            "Speakers (Realtek(R) Audio) is in use by another application in exclusive mode"
+            "Cannot play this file: unsupported test format"
         );
 
         let other = Err::<(), _>(std::io::Error::other("boom"))

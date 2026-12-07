@@ -7,7 +7,7 @@
 //!
 //! `output` defines the interface every backend implements and picks one
 //! from `[audio] backend`. Backends are grouped by platform: `windows`
-//! (WASAPI, ASIO) and `linux` (ALSA).
+//! (WASAPI, ASIO), `linux` (ALSA), and `macos` (CoreAudio).
 //!
 //! Samples are carried as MSB-aligned `i32` from decoder to device and are
 //! never resampled, mixed, dithered or volume-scaled.
@@ -18,6 +18,8 @@ mod failure;
 mod format;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 mod output;
 mod player;
 mod source;
