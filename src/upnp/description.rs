@@ -10,7 +10,7 @@ use axum::{
 
 use super::{
     AppState, DEVICE_TYPE, Service, av_transport, connection_manager, openhome_playlist,
-    openhome_product, rendering_control,
+    openhome_product, openhome_time, rendering_control,
 };
 use crate::xml;
 
@@ -134,15 +134,9 @@ pub fn service_description(service: Service) -> Response {
             openhome_playlist::STATE_VARIABLES,
         ),
         Service::OpenHomeProduct => (openhome_product::ACTIONS, openhome_product::STATE_VARIABLES),
+        Service::OpenHomeTime => (openhome_time::ACTIONS, openhome_time::STATE_VARIABLES),
     };
-    let minor_version = if matches!(
-        service,
-        Service::OpenHomePlaylist | Service::OpenHomeProduct
-    ) {
-        1
-    } else {
-        0
-    };
+    let minor_version = if service.is_openhome() { 1 } else { 0 };
     xml_response(scpd(actions, variables, minor_version))
 }
 
@@ -198,7 +192,8 @@ fn scpd(actions: &[ActionSpec], variables: &[StateVariable], minor_version: u8) 
 #[cfg(test)]
 mod tests {
     use super::super::{
-        av_transport, connection_manager, openhome_playlist, openhome_product, rendering_control,
+        av_transport, connection_manager, openhome_playlist, openhome_product, openhome_time,
+        rendering_control,
     };
     use super::{ActionSpec, StateVariable, scpd};
 
@@ -232,6 +227,7 @@ mod tests {
             openhome_playlist::STATE_VARIABLES,
         );
         assert_consistent(openhome_product::ACTIONS, openhome_product::STATE_VARIABLES);
+        assert_consistent(openhome_time::ACTIONS, openhome_time::STATE_VARIABLES);
     }
 
     #[test]

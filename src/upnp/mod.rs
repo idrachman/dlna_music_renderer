@@ -6,6 +6,7 @@ mod description;
 mod eventing;
 mod openhome_playlist;
 mod openhome_product;
+mod openhome_time;
 mod rendering_control;
 mod soap;
 
@@ -44,16 +45,25 @@ pub enum Service {
     ConnectionManager,
     OpenHomePlaylist,
     OpenHomeProduct,
+    OpenHomeTime,
 }
 
 impl Service {
-    pub const ALL: [Service; 5] = [
+    pub const ALL: [Service; 6] = [
         Service::AvTransport,
         Service::RenderingControl,
         Service::ConnectionManager,
         Service::OpenHomeProduct,
         Service::OpenHomePlaylist,
+        Service::OpenHomeTime,
     ];
+
+    pub fn is_openhome(self) -> bool {
+        matches!(
+            self,
+            Self::OpenHomePlaylist | Self::OpenHomeProduct | Self::OpenHomeTime
+        )
+    }
 
     fn name(self) -> &'static str {
         match self {
@@ -62,6 +72,7 @@ impl Service {
             Self::ConnectionManager => "ConnectionManager",
             Self::OpenHomePlaylist => "OpenHome/Playlist",
             Self::OpenHomeProduct => "OpenHome/Product",
+            Self::OpenHomeTime => "OpenHome/Time",
         }
     }
 
@@ -72,6 +83,7 @@ impl Service {
             Self::ConnectionManager => "urn:schemas-upnp-org:service:ConnectionManager:1",
             Self::OpenHomePlaylist => "urn:av-openhome-org:service:Playlist:1",
             Self::OpenHomeProduct => "urn:av-openhome-org:service:Product:1",
+            Self::OpenHomeTime => "urn:av-openhome-org:service:Time:1",
         }
     }
 
@@ -79,32 +91,21 @@ impl Service {
         match self {
             Self::OpenHomePlaylist => "urn:av-openhome-org:serviceId:Playlist".to_owned(),
             Self::OpenHomeProduct => "urn:av-openhome-org:serviceId:Product".to_owned(),
+            Self::OpenHomeTime => "urn:av-openhome-org:serviceId:Time".to_owned(),
             _ => format!("urn:upnp-org:serviceId:{}", self.name()),
         }
     }
 
     fn scpd_path(self) -> String {
-        match self {
-            Self::OpenHomePlaylist => "/OpenHome/Playlist/scpd.xml".to_owned(),
-            Self::OpenHomeProduct => "/OpenHome/Product/scpd.xml".to_owned(),
-            _ => format!("/{}/scpd.xml", self.name()),
-        }
+        format!("/{}/scpd.xml", self.name())
     }
 
     fn control_path(self) -> String {
-        match self {
-            Self::OpenHomePlaylist => "/OpenHome/Playlist/control".to_owned(),
-            Self::OpenHomeProduct => "/OpenHome/Product/control".to_owned(),
-            _ => format!("/{}/control", self.name()),
-        }
+        format!("/{}/control", self.name())
     }
 
     fn event_path(self) -> String {
-        match self {
-            Self::OpenHomePlaylist => "/OpenHome/Playlist/event".to_owned(),
-            Self::OpenHomeProduct => "/OpenHome/Product/event".to_owned(),
-            _ => format!("/{}/event", self.name()),
-        }
+        format!("/{}/event", self.name())
     }
 }
 
@@ -168,6 +169,7 @@ fn control(service: Service, state: &AppState, body: &str) -> Response {
         Service::ConnectionManager => connection_manager::invoke(&state.renderer, &request),
         Service::OpenHomePlaylist => state.openhome_playlist.invoke(&request),
         Service::OpenHomeProduct => openhome_product::invoke(&state.renderer, &request),
+        Service::OpenHomeTime => openhome_time::invoke(&state.renderer.snapshot(), &request),
     };
     match result {
         Ok(outputs) => soap::response(service, &request.action, &outputs),
@@ -186,6 +188,17 @@ mod tests {
     fn openhome_services_are_registered_for_discovery_and_control() {
         assert!(Service::ALL.contains(&Service::OpenHomeProduct));
         assert!(Service::ALL.contains(&Service::OpenHomePlaylist));
+        assert!(Service::ALL.contains(&Service::OpenHomeTime));
+        assert_eq!(
+            Service::OpenHomeTime.urn(),
+            "urn:av-openhome-org:service:Time:1"
+        );
+        assert_eq!(Service::OpenHomeTime.scpd_path(), "/OpenHome/Time/scpd.xml");
+        assert_eq!(
+            Service::OpenHomeTime.control_path(),
+            "/OpenHome/Time/control"
+        );
+        assert_eq!(Service::OpenHomeTime.event_path(), "/OpenHome/Time/event");
         assert_eq!(
             Service::OpenHomeProduct.urn(),
             "urn:av-openhome-org:service:Product:1"

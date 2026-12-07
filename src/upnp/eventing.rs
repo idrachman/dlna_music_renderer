@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use super::{
     AppState, OpenHomePlaylist, Service, av_transport, connection_manager, openhome_product,
-    rendering_control,
+    openhome_time, rendering_control,
 };
 use crate::{
     renderer::{Renderer, TransportSnapshot},
@@ -160,6 +160,11 @@ impl EventHub {
     }
 
     fn initial_event(&self, service: Service) -> String {
+        if service == Service::OpenHomeTime {
+            return property_set(&openhome_time::evented_properties(
+                &self.renderer.snapshot(),
+            ));
+        }
         if service == Service::OpenHomeProduct {
             return property_set(&openhome_product::evented_properties(&self.renderer));
         }
@@ -219,6 +224,13 @@ impl EventHub {
                             self.publish(service, &last_change_event(service, &changed));
                         }
                     }
+                    let changed = changed_properties(
+                        &openhome_time::evented_properties(&previous),
+                        &openhome_time::evented_properties(&current),
+                    );
+                    if !changed.is_empty() {
+                        self.publish(Service::OpenHomeTime, &property_set(&changed));
+                    }
                     let before_openhome =
                         previous_playlist.evented_properties(&previous);
                     let after_openhome = previous_playlist.evented_properties(&current);
@@ -268,7 +280,10 @@ fn evented_values(service: Service, snapshot: &TransportSnapshot) -> Option<Vec<
     match service {
         Service::AvTransport => Some(av_transport::last_change_values(snapshot)),
         Service::RenderingControl => Some(rendering_control::last_change_values(snapshot)),
-        Service::ConnectionManager | Service::OpenHomePlaylist | Service::OpenHomeProduct => None,
+        Service::ConnectionManager
+        | Service::OpenHomePlaylist
+        | Service::OpenHomeProduct
+        | Service::OpenHomeTime => None,
     }
 }
 

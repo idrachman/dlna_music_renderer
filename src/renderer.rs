@@ -62,6 +62,11 @@ pub struct TransportSnapshot {
     /// `status` is `ErrorOccurred`.
     pub failure: Option<String>,
     pub position_seconds: u64,
+    /// Tracks that have started playing since launch (OpenHome Time's
+    /// `TrackCount`). Pausing and resuming a track does not count again.
+    pub track_count: u32,
+    /// The session last counted in `track_count`.
+    counted_session: u64,
     /// The track to follow the current one (`SetNextAVTransportURI`), played
     /// gaplessly when its format matches. Empty when none is set.
     pub next_uri: String,
@@ -80,6 +85,14 @@ impl TransportSnapshot {
     fn issue_session(&mut self) -> u64 {
         self.sessions_issued += 1;
         self.sessions_issued
+    }
+
+    /// Counts the current track as started, once per session.
+    fn count_track_start(&mut self) {
+        if self.counted_session != self.session {
+            self.counted_session = self.session;
+            self.track_count = self.track_count.wrapping_add(1);
+        }
     }
 
     fn clear_next(&mut self) {
@@ -188,6 +201,8 @@ impl Renderer {
                 decoded_format: None,
                 failure: None,
                 position_seconds: 0,
+                track_count: 0,
+                counted_session: 0,
                 next_uri: String::new(),
                 next_metadata: String::new(),
                 next_track: None,
@@ -313,6 +328,7 @@ impl Renderer {
             state.state = TransportState::Playing;
             state.status = TransportStatus::Ok;
             state.failure = None;
+            state.count_track_start();
             Ok(())
         })?;
         self.player.send(Command::Play);
@@ -411,6 +427,7 @@ impl Renderer {
             state.metadata = std::mem::take(&mut state.next_metadata);
             state.track = state.next_track.take();
             state.session = session;
+            state.count_track_start();
             state.clear_next();
             state.decoded_duration_seconds = None;
             state.decoded_format = None;
@@ -566,12 +583,44 @@ mod tests {
         assert_eq!(snapshot.next_uri, "");
         assert_eq!(snapshot.state, TransportState::Playing);
         assert_eq!(snapshot.position_seconds, 0);
+        assert_eq!(snapshot.track_count, 2);
 
         // Reports now belong to the new track; the old one's are stale.
         renderer.report_position(1, 300);
         assert_eq!(renderer.snapshot().position_seconds, 0);
         renderer.report_position(next_session, 5);
         assert_eq!(renderer.snapshot().position_seconds, 5);
+    }
+
+    #[test]
+    fn track_count_increments_once_per_track_started() {
+        let renderer = renderer();
+        assert_eq!(renderer.snapshot().track_count, 0);
+        renderer
+            .set_uri("http://media/a.flac".to_owned(), String::new())
+            .unwrap();
+        assert_eq!(renderer.snapshot().track_count, 0, "loaded, not started");
+        renderer.play().unwrap();
+        assert_eq!(renderer.snapshot().track_count, 1);
+        renderer.pause().unwrap();
+        renderer.play().unwrap();
+        assert_eq!(
+            renderer.snapshot().track_count,
+            1,
+            "resume is not a new track"
+        );
+        renderer.stop();
+        renderer.play().unwrap();
+        assert_eq!(
+            renderer.snapshot().track_count,
+            1,
+            "replay of the same load"
+        );
+        renderer
+            .set_uri("http://media/b.flac".to_owned(), String::new())
+            .unwrap();
+        renderer.play().unwrap();
+        assert_eq!(renderer.snapshot().track_count, 2);
     }
 
     #[test]

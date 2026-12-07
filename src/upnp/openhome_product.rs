@@ -6,6 +6,10 @@ use super::{
 };
 use crate::renderer::Renderer;
 
+/// The optional OpenHome services this product implements beyond Product
+/// and its sources. Control points read it to decide which services to use.
+const ATTRIBUTES: &str = "Time";
+
 const SOURCE_XML: &str = r#"<SourceList><Source><SystemName>Playlist</SystemName><Type>Playlist</Type><Name>Playlist</Name><Visible>1</Visible></Source></SourceList>"#;
 
 pub const ACTIONS: &[ActionSpec] = &[
@@ -166,7 +170,7 @@ pub fn invoke(
             ("Visible", "1".to_owned()),
         ]),
         "Source" => Err(UpnpError::INVALID_ARGS),
-        "Attributes" => Ok(vec![("Value", String::new())]),
+        "Attributes" => Ok(vec![("Value", ATTRIBUTES.to_owned())]),
         "SourceXmlChangeCount" => Ok(vec![("Value", "1".to_owned())]),
         _ => Err(UpnpError::INVALID_ACTION),
     }
@@ -194,7 +198,7 @@ pub fn evented_properties(renderer: &Renderer) -> Vec<(&'static str, String)> {
         ("SourceIndex", "0".to_owned()),
         ("SourceCount", "1".to_owned()),
         ("SourceXml", SOURCE_XML.to_owned()),
-        ("Attributes", String::new()),
+        ("Attributes", ATTRIBUTES.to_owned()),
     ]
 }
 
