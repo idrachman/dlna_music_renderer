@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     didl::{self, FormatCheck},
-    renderer::{Renderer, TransportSnapshot, TransportState},
+    renderer::{ControlProtocol, Renderer, TransportSnapshot, TransportState},
     xml,
 };
 
@@ -384,6 +384,26 @@ impl OpenHomePlaylist {
     }
 
     pub fn invoke(&self, request: &Request) -> Result<Vec<(&'static str, String)>, UpnpError> {
+        let result = self.dispatch(request);
+        let drives_playback = matches!(
+            request.action.as_str(),
+            "Play"
+                | "Pause"
+                | "Stop"
+                | "Next"
+                | "Previous"
+                | "SeekSecondAbsolute"
+                | "SeekSecondRelative"
+                | "SeekId"
+                | "SeekIndex"
+        );
+        if drives_playback && result.is_ok() {
+            self.renderer.set_controller(ControlProtocol::OpenHome);
+        }
+        result
+    }
+
+    fn dispatch(&self, request: &Request) -> Result<Vec<(&'static str, String)>, UpnpError> {
         let empty = Vec::new();
         match request.action.as_str() {
             "Play" => {
@@ -702,7 +722,7 @@ mod tests {
     use super::{OpenHomePlaylist, PlaylistSnapshot, PlaylistTrack, encode_id_array};
     use crate::{
         audio::{self, Command},
-        renderer::{Renderer, TransportState},
+        renderer::{ControlProtocol, Renderer, TransportState},
         upnp::soap::Request,
     };
 
@@ -839,6 +859,25 @@ mod tests {
             .observe_transport(&before, &renderer.snapshot())
             .unwrap();
         assert_eq!(playlist.snapshot().current_id, 2);
+    }
+
+    #[test]
+    fn playback_actions_mark_openhome_as_the_controller() {
+        let (playlist, renderer, _inbox) = playlist();
+        insert(&playlist, 0, "http://media/a.flac");
+        // Editing the queue does not take over playback.
+        assert_eq!(renderer.controller(), None);
+        // A failed action does not either.
+        renderer.set_controller(ControlProtocol::UpnpAv);
+        assert!(
+            playlist
+                .invoke(&request("SeekId", "<Value>99</Value>"))
+                .is_err()
+        );
+        assert_eq!(renderer.controller(), Some(ControlProtocol::UpnpAv));
+
+        playlist.invoke(&request("Play", "")).unwrap();
+        assert_eq!(renderer.controller(), Some(ControlProtocol::OpenHome));
     }
 
     #[test]

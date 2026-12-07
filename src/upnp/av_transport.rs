@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     didl::{format_hms, parse_hms},
-    renderer::{Renderer, TransportError, TransportSnapshot, TransportState},
+    renderer::{ControlProtocol, Renderer, TransportError, TransportSnapshot, TransportState},
 };
 
 /// AbsoluteCounterPosition / RelativeCounterPosition value meaning "not implemented".
@@ -179,6 +179,21 @@ pub fn invoke(
     request: &Request,
 ) -> Result<Vec<(&'static str, String)>, UpnpError> {
     request.require_instance_zero()?;
+    let result = dispatch(renderer, request);
+    let drives_playback = matches!(
+        request.action.as_str(),
+        "SetAVTransportURI" | "SetNextAVTransportURI" | "Play" | "Pause" | "Stop" | "Seek"
+    );
+    if drives_playback && result.is_ok() {
+        renderer.set_controller(ControlProtocol::UpnpAv);
+    }
+    result
+}
+
+fn dispatch(
+    renderer: &Renderer,
+    request: &Request,
+) -> Result<Vec<(&'static str, String)>, UpnpError> {
     let none = Vec::new();
 
     match request.action.as_str() {

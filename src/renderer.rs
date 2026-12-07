@@ -1,4 +1,7 @@
-use std::fmt;
+use std::{
+    fmt,
+    sync::atomic::{AtomicU8, Ordering},
+};
 
 use tokio::sync::watch;
 
@@ -177,6 +180,34 @@ pub fn validate_friendly_name(name: &str) -> Result<String, FriendlyNameError> {
 /// channels, so SSDP, GENA eventing and settings persistence can react
 /// without the UPnP handlers knowing about them.
 ///
+/// The protocol a control point last used to drive playback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlProtocol {
+    /// UPnP AV / DLNA `AVTransport`.
+    UpnpAv,
+    /// OpenHome `Playlist`.
+    OpenHome,
+}
+
+impl ControlProtocol {
+    const NONE: u8 = 0;
+
+    fn to_u8(self) -> u8 {
+        match self {
+            Self::UpnpAv => 1,
+            Self::OpenHome => 2,
+        }
+    }
+
+    fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            1 => Some(Self::UpnpAv),
+            2 => Some(Self::OpenHome),
+            _ => None,
+        }
+    }
+}
+
 /// Transport actions update the state and forward a command to the audio
 /// player; the player reports progress back through the `report_*` methods.
 pub struct Renderer {
@@ -184,6 +215,9 @@ pub struct Renderer {
     friendly_name: watch::Sender<String>,
     transport: watch::Sender<TransportSnapshot>,
     player: PlayerHandle,
+    /// A `ControlProtocol` as `u8`, or `ControlProtocol::NONE`. Kept out of
+    /// the transport snapshot so recording it never triggers an event.
+    controller: AtomicU8,
 }
 
 impl Renderer {
@@ -211,7 +245,18 @@ impl Renderer {
                 sessions_issued: 0,
             }),
             player,
+            controller: AtomicU8::new(ControlProtocol::NONE),
         }
+    }
+
+    /// Records the protocol of a transport action that just succeeded.
+    pub fn set_controller(&self, protocol: ControlProtocol) {
+        self.controller.store(protocol.to_u8(), Ordering::Relaxed);
+    }
+
+    /// The protocol that last drove playback; `None` until one has.
+    pub fn controller(&self) -> Option<ControlProtocol> {
+        ControlProtocol::from_u8(self.controller.load(Ordering::Relaxed))
     }
 
     pub fn friendly_name(&self) -> String {

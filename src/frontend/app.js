@@ -16,6 +16,7 @@ const nowPlayingTitle = document.querySelector("#now-playing-title");
 const nowPlayingDuration = document.querySelector("#now-playing-duration");
 const nowPlayingFormat = document.querySelector("#now-playing-format");
 const nowPlayingError = document.querySelector("#now-playing-error");
+const nowPlayingProtocol = document.querySelector("#now-playing-protocol");
 let currentConfig;
 
 const NOW_PLAYING_INTERVAL_MS = 2000;
@@ -25,6 +26,22 @@ const STATE_LABELS = {
   stopped: "Stopped",
   idle: "Nothing playing",
 };
+
+const PROTOCOL_BADGES = {
+  openhome: { src: "/assets/openhome.png", label: "Controlled via OpenHome" },
+  upnp: { src: "/assets/upnp.png", label: "Controlled via DLNA / UPnP AV" },
+};
+
+function showProtocol(protocol) {
+  const badge = PROTOCOL_BADGES[protocol];
+  nowPlayingProtocol.hidden = !badge;
+  if (!badge) return;
+  if (nowPlayingProtocol.getAttribute("src") !== badge.src) {
+    nowPlayingProtocol.src = badge.src;
+  }
+  nowPlayingProtocol.alt = badge.label;
+  nowPlayingProtocol.title = badge.label;
+}
 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -125,6 +142,7 @@ async function refreshNowPlaying() {
     nowPlayingFormat.textContent = idle || !track.format ? "—" : track.format;
     nowPlayingError.textContent = track.error || "";
     nowPlayingError.hidden = !track.error;
+    showProtocol(track.protocol);
   } catch {
     // The renderer may be restarting; the next poll will catch up.
   }

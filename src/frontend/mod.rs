@@ -13,12 +13,16 @@ use tokio::sync::{Mutex, watch};
 use crate::{
     audio::{self, DeviceInfo},
     config::{AudioBackend, Config, DEFAULT_HTTP_PORT},
-    renderer::{Renderer, TransportSnapshot, TransportState, validate_friendly_name},
+    renderer::{
+        ControlProtocol, Renderer, TransportSnapshot, TransportState, validate_friendly_name,
+    },
 };
 
 const INDEX_HTML: &str = include_str!("index.html");
 const STYLES_CSS: &str = include_str!("styles.css");
 const APP_JS: &str = include_str!("app.js");
+const OPENHOME_PNG: &[u8] = include_bytes!("openhome.png");
+const UPNP_PNG: &[u8] = include_bytes!("upnp.png");
 
 /// What the web page asked the process to do when the HTTP server stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +82,8 @@ struct NowPlayingResponse {
     format: Option<String>,
     /// Why the track could not be played, when it could not.
     error: Option<String>,
+    /// `openhome` or `upnp`: the protocol that last drove playback.
+    protocol: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -104,6 +110,8 @@ pub fn router(
         .route("/", get(index))
         .route("/assets/styles.css", get(styles))
         .route("/assets/app.js", get(script))
+        .route("/assets/openhome.png", get(openhome_logo))
+        .route("/assets/upnp.png", get(upnp_logo))
         .route("/api/config", get(get_config).put(update_config))
         .route("/api/devices", get(get_devices))
         .route("/api/now-playing", get(get_now_playing))
@@ -122,6 +130,14 @@ async fn styles() -> ([(&'static str, &'static str); 1], &'static str) {
 
 async fn script() -> ([(&'static str, &'static str); 1], &'static str) {
     ([("content-type", "text/javascript; charset=utf-8")], APP_JS)
+}
+
+async fn openhome_logo() -> ([(&'static str, &'static str); 1], &'static [u8]) {
+    ([("content-type", "image/png")], OPENHOME_PNG)
+}
+
+async fn upnp_logo() -> ([(&'static str, &'static str); 1], &'static [u8]) {
+    ([("content-type", "image/png")], UPNP_PNG)
 }
 
 async fn get_config(State(state): State<FrontendState>) -> Json<ConfigResponse> {
@@ -149,10 +165,16 @@ fn config_response(config: &Config) -> ConfigResponse {
 }
 
 async fn get_now_playing(State(state): State<FrontendState>) -> Json<NowPlayingResponse> {
-    Json(now_playing_response(&state.renderer.snapshot()))
+    Json(now_playing_response(
+        &state.renderer.snapshot(),
+        state.renderer.controller(),
+    ))
 }
 
-fn now_playing_response(snapshot: &TransportSnapshot) -> NowPlayingResponse {
+fn now_playing_response(
+    snapshot: &TransportSnapshot,
+    controller: Option<ControlProtocol>,
+) -> NowPlayingResponse {
     let non_empty = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
     let track = snapshot.track.as_ref();
     NowPlayingResponse {
@@ -167,6 +189,10 @@ fn now_playing_response(snapshot: &TransportSnapshot) -> NowPlayingResponse {
         duration_seconds: snapshot.duration_seconds(),
         format: snapshot.decoded_format.clone(),
         error: snapshot.failure.clone(),
+        protocol: controller.map(|protocol| match protocol {
+            ControlProtocol::OpenHome => "openhome",
+            ControlProtocol::UpnpAv => "upnp",
+        }),
     }
 }
 
@@ -312,7 +338,7 @@ mod tests {
             PlayerHandle::detached(),
         );
         assert_eq!(
-            now_playing_response(&renderer.snapshot()),
+            now_playing_response(&renderer.snapshot(), renderer.controller()),
             NowPlayingResponse {
                 state: "idle",
                 title: None,
@@ -320,6 +346,7 @@ mod tests {
                 duration_seconds: None,
                 format: None,
                 error: None,
+                protocol: None,
             }
         );
 
@@ -330,7 +357,7 @@ mod tests {
         // The first track set is session 1.
         renderer.report_format(1, "FLAC 16-bit 44.1 kHz".to_owned());
         assert_eq!(
-            now_playing_response(&renderer.snapshot()),
+            now_playing_response(&renderer.snapshot(), renderer.controller()),
             NowPlayingResponse {
                 state: "playing",
                 title: Some("So What".to_owned()),
@@ -338,6 +365,7 @@ mod tests {
                 duration_seconds: Some(562),
                 format: Some("FLAC 16-bit 44.1 kHz".to_owned()),
                 error: None,
+                protocol: None,
             }
         );
     }
@@ -356,11 +384,14 @@ mod tests {
         let reason = "Speakers accepts up to 192 kHz; this track needs 705.6 kHz (DSD256 over DoP)";
         renderer.report_failure(1, reason.to_owned());
 
-        let response = now_playing_response(&renderer.snapshot());
+        let response = now_playing_response(&renderer.snapshot(), renderer.controller());
         assert_eq!(response.state, "stopped");
         assert_eq!(response.error.as_deref(), Some(reason));
 
         renderer.play().unwrap();
-        assert_eq!(now_playing_response(&renderer.snapshot()).error, None);
+        assert_eq!(
+            now_playing_response(&renderer.snapshot(), renderer.controller()).error,
+            None
+        );
     }
 }

@@ -228,6 +228,18 @@ select:focus {
   font-size: 12px;
 }
 
+.protocol-badge {
+  flex: 0 0 auto;
+  height: 40px;
+  width: auto;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(24, 35, 40, 0.08);
+}
+
+.protocol-badge[hidden] {
+  display: none;
+}
+
 .now-playing {
   padding: 18px 20px;
   border: 1px solid #cddbd3;

@@ -158,8 +158,10 @@ impl Config {
             }
         }
 
+        // Keep any backend this build supports (e.g. ASIO on Windows); only
+        // one from another platform or build falls back to the default.
         let platform_backend = AudioBackend::default();
-        if config.audio.backend != platform_backend {
+        if !crate::audio::available_backends().contains(&config.audio.backend) {
             warn!(
                 from = config.audio.backend.config_name(),
                 to = platform_backend.config_name(),
@@ -252,6 +254,30 @@ mod tests {
         assert!(uuid::Uuid::parse_str(&first.uuid).is_ok());
         assert_eq!(first.uuid, second.uuid);
         assert!(saved.contains(&first.uuid));
+    }
+
+    /// A supported non-default backend and its device survive a restart.
+    #[cfg(all(windows, feature = "asio"))]
+    #[test]
+    fn keeps_asio_backend_and_device() {
+        let path = std::env::temp_dir().join(format!("renderer-{}.toml", uuid::Uuid::new_v4()));
+        let text = "uuid = \"b53cbc75-a675-47ba-b0db-85948da00cf6\"
+
+[audio]
+backend = \"asio\"
+output_device = \"Some ASIO Driver\"
+";
+        std::fs::write(&path, text).unwrap();
+
+        let config = Config::load_or_create(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(config.audio.backend, super::AudioBackend::Asio);
+        assert_eq!(
+            config.audio.output_device.as_deref(),
+            Some("Some ASIO Driver")
+        );
+        assert!(saved.contains("asio"));
     }
 
     #[cfg(target_os = "macos")]
