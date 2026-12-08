@@ -152,7 +152,7 @@ pub fn open(
         let accepted = client.is_supported_exclusive_with_quirks(&request).ok()?;
         Some((layout, client, accepted))
     });
-    let Some((layout, mut client, wave_format)) = chosen else {
+    let Some((layout, client, wave_format)) = chosen else {
         // Work out why from what the device does accept, including at the
         // track's own rate.
         let mut rates = PROBE_RATES.to_vec();
@@ -171,39 +171,20 @@ pub fn open(
         Some(PERIOD_ALIGNMENT_BYTES),
         &wave_format,
     )?;
-    let initialise = |client: &mut AudioClient, period_hns| {
-        client.initialize_client(
-            &wave_format,
-            &Direction::Render,
-            &StreamMode::EventsExclusive { period_hns },
-        )
-    };
-    match initialise(&mut client, period) {
-        Ok(()) => {}
-        Err(WasapiError::Windows(error)) if error.code().0 as u32 == BUFFER_SIZE_NOT_ALIGNED => {
-            // Documented recovery: ask for the aligned size, then retry on a new client.
-            let frames = client.get_buffer_size()?;
-            let aligned = calculate_period_100ns(i64::from(frames), rate as i64);
-            debug!(frames, "WASAPI period not aligned, retrying");
-            client = device.get_iaudioclient()?;
-            initialise(&mut client, aligned)
-                .map_err(|error| initialise_error(error, &device_label))?;
-        }
-        Err(error) => return Err(initialise_error(error, &device_label)),
-    }
-
-    let event = client.set_get_eventhandle()?;
-    let render = client.get_audiorenderclient()?;
-    let buffer_frames = client.get_buffer_size()? as usize;
+    let (endpoint, period) =
+        Endpoint::connect(&device, client, &wave_format, period, &device_label)?;
+    let buffer_frames = endpoint.client.get_buffer_size()? as usize;
     let description = format!(
         "WASAPI exclusive: {device_label}, {format}, sent as {layout}, {buffer_frames}-frame buffer"
     );
     info!("{description}");
 
     Ok(Box::new(WasapiStream {
-        client,
-        render,
-        event,
+        endpoint: Some(endpoint),
+        device,
+        device_label,
+        wave_format,
+        period,
         layout,
         channels,
         buffer_frames,
@@ -214,10 +195,70 @@ pub fn open(
     }))
 }
 
-struct WasapiStream {
+/// An initialised exclusive-mode client and the services playback uses.
+/// Dropping it releases the device.
+struct Endpoint {
     client: AudioClient,
     render: AudioRenderClient,
     event: Handle,
+}
+
+impl Endpoint {
+    /// Initialises `client` in exclusive event mode. Returns the endpoint and
+    /// the period actually used, which the driver may have realigned.
+    fn connect(
+        device: &Device,
+        mut client: AudioClient,
+        wave_format: &WaveFormat,
+        period: i64,
+        device_label: &str,
+    ) -> anyhow::Result<(Self, i64)> {
+        let initialise = |client: &mut AudioClient, period_hns| {
+            client.initialize_client(
+                wave_format,
+                &Direction::Render,
+                &StreamMode::EventsExclusive { period_hns },
+            )
+        };
+        let period = match initialise(&mut client, period) {
+            Ok(()) => period,
+            Err(WasapiError::Windows(error))
+                if error.code().0 as u32 == BUFFER_SIZE_NOT_ALIGNED =>
+            {
+                // Documented recovery: ask for the aligned size, then retry on a new client.
+                let frames = client.get_buffer_size()?;
+                let aligned = calculate_period_100ns(
+                    i64::from(frames),
+                    wave_format.get_samplespersec() as i64,
+                );
+                debug!(frames, "WASAPI period not aligned, retrying");
+                client = device.get_iaudioclient()?;
+                initialise(&mut client, aligned)
+                    .map_err(|error| initialise_error(error, device_label))?;
+                aligned
+            }
+            Err(error) => return Err(initialise_error(error, device_label)),
+        };
+        let event = client.set_get_eventhandle()?;
+        let render = client.get_audiorenderclient()?;
+        Ok((
+            Self {
+                client,
+                render,
+                event,
+            },
+            period,
+        ))
+    }
+}
+
+struct WasapiStream {
+    /// Always `Some`, except briefly while [`WasapiStream::reconnect`] swaps it.
+    endpoint: Option<Endpoint>,
+    device: Device,
+    device_label: String,
+    wave_format: WaveFormat,
+    period: i64,
     layout: DeviceSample,
     channels: usize,
     /// The device buffer, which is also the amount requested per event.
@@ -230,11 +271,43 @@ struct WasapiStream {
 }
 
 impl WasapiStream {
+    fn endpoint(&self) -> &Endpoint {
+        self.endpoint.as_ref().expect("WASAPI endpoint missing")
+    }
+
+    /// Releases the device and initialises a new client on it.
+    ///
+    /// Used instead of `IAudioClient::Reset` to restart the stream: some
+    /// drivers (seen with Realtek in exclusive event mode) request data a few
+    /// percent slower than real time after Stop and Reset, and fill the gap
+    /// themselves, which is heard as distortion. A new client keeps pace.
+    fn reconnect(&mut self) -> anyhow::Result<()> {
+        // The old client must be gone before a new one can take the device.
+        self.endpoint = None;
+        let client = self.device.get_iaudioclient()?;
+        let (endpoint, period) = Endpoint::connect(
+            &self.device,
+            client,
+            &self.wave_format,
+            self.period,
+            &self.device_label,
+        )?;
+        let buffer_frames = endpoint.client.get_buffer_size()? as usize;
+        if buffer_frames != self.buffer_frames {
+            debug!(buffer_frames, "WASAPI buffer size changed on reconnect");
+            self.buffer_frames = buffer_frames;
+        }
+        self.period = period;
+        self.endpoint = Some(endpoint);
+        Ok(())
+    }
+
     /// Hands one full buffer to the device. The first buffer is written
     /// before starting the stream; later ones wait for the device's event.
     fn submit(&mut self, silent: bool) -> anyhow::Result<()> {
         if self.started {
-            self.event
+            self.endpoint()
+                .event
                 .wait_for_event(EVENT_TIMEOUT_MS)
                 .map_err(|_| anyhow!("the audio device stopped requesting data"))?;
         }
@@ -252,11 +325,12 @@ impl WasapiStream {
             self.layout.pack(&self.staged, &mut self.bytes);
             None
         };
-        self.render
+        self.endpoint()
+            .render
             .write_to_device(self.buffer_frames, &self.bytes, flags)?;
         self.staged.clear();
         if !self.started {
-            self.client.start_stream()?;
+            self.endpoint().client.start_stream()?;
             self.started = true;
         }
         Ok(())
@@ -284,9 +358,9 @@ impl OutputStream for WasapiStream {
             return Ok(());
         }
         if paused {
-            self.client.stop_stream()?;
+            self.endpoint().client.stop_stream()?;
         } else {
-            self.client.start_stream()?;
+            self.endpoint().client.start_stream()?;
         }
         Ok(())
     }
@@ -294,9 +368,9 @@ impl OutputStream for WasapiStream {
     fn flush(&mut self) -> anyhow::Result<()> {
         self.staged.clear();
         if self.started {
-            self.client.stop_stream()?;
-            self.client.reset_stream()?;
+            self.endpoint().client.stop_stream()?;
             self.started = false;
+            self.reconnect()?;
         }
         Ok(())
     }
@@ -311,9 +385,9 @@ impl OutputStream for WasapiStream {
             // One silent buffer pushes the last real one through the
             // device; once it is requested, the real audio has played.
             self.submit(true)?;
-            let _ = self.event.wait_for_event(EVENT_TIMEOUT_MS);
-            self.client.stop_stream()?;
-            self.client.reset_stream()?;
+            let _ = self.endpoint().event.wait_for_event(EVENT_TIMEOUT_MS);
+            self.endpoint().client.stop_stream()?;
+            self.endpoint().client.reset_stream()?;
             self.started = false;
         }
         Ok(())
@@ -327,8 +401,10 @@ impl OutputStream for WasapiStream {
 
 impl Drop for WasapiStream {
     fn drop(&mut self) {
-        if self.started {
-            let _ = self.client.stop_stream();
+        if self.started
+            && let Some(endpoint) = &self.endpoint
+        {
+            let _ = endpoint.client.stop_stream();
         }
     }
 }
