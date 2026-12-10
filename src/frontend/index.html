@@ -75,6 +75,15 @@
             </label>
           </div>
           <p class="device-count" id="device-count" aria-live="polite"></p>
+          <fieldset class="switch-field" aria-describedby="dop-help">
+            <legend>DSD over PCM (DoP)</legend>
+            <div class="switch">
+              <label><input type="radio" name="dop" value="off" checked><span>Off</span></label>
+              <label><input type="radio" name="dop" value="on"><span>On</span></label>
+            </div>
+            <small id="dop-help">Turn on only if your DAC supports DoP; others play DSD as loud noise. When off,
+              DSD tracks are not played.</small>
+          </fieldset>
         </div>
       </section>
 

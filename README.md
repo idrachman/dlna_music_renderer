@@ -116,6 +116,7 @@ output_device = "Speakers (HIFI USB AUDIO)"
 | `advertise_ip` | Optional. The address to announce on the network. Unset means it's detected automatically; set it on machines with several network adapters. |
 | `[audio] backend` | `wasapi` or `asio` on Windows, `alsa` on Linux. |
 | `[audio] output_device` | The exact device name as printed by `--list-devices`, for example a WASAPI device name, an ASIO driver name, or an ALSA name such as `hw:CARD=DAC,DEV=0`. Leave it out to use the system default device. On Linux, use a `hw:` device for bit-perfect output. |
+| `[audio] dop` | `false` (default) refuses DSD tracks and tells the control point "DSD as DoP not supported". `true` sends them as DoP; use it only with a DAC that supports DoP, as others play them as noise. Also on the settings page, under Audio output. |
 
 ## Limitations
 

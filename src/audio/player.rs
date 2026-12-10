@@ -42,10 +42,39 @@ fn ensure_supported_channels(format: StreamFormat) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Refuses a DSD track when DoP is turned off: DoP is the only way DSD is
+/// sent, and a DAC that does not understand it plays noise.
+fn ensure_dop_allowed(format: StreamFormat, dop_enabled: bool) -> anyhow::Result<()> {
+    if format.dop && !dop_enabled {
+        bail!(PlaybackError::DopDisabled);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ensure_supported_channels;
-    use crate::audio::format::StreamFormat;
+    use super::{ensure_dop_allowed, ensure_supported_channels};
+    use crate::audio::{failure, format::StreamFormat};
+
+    #[test]
+    fn dsd_is_refused_with_a_reason_when_dop_is_off() {
+        let dsd = StreamFormat {
+            dop: true,
+            ..StreamFormat::pcm(176_400, 2, 24)
+        };
+        let error = ensure_dop_allowed(dsd, false).unwrap_err();
+        assert_eq!(
+            failure::describe(&error),
+            "DSD as DoP not supported: DSD over PCM (DoP) is turned off under Audio output"
+        );
+    }
+
+    #[test]
+    fn dop_setting_allows_dsd_when_on_and_never_blocks_pcm() {
+        let pcm = StreamFormat::pcm(176_400, 2, 24);
+        ensure_dop_allowed(StreamFormat { dop: true, ..pcm }, true).unwrap();
+        ensure_dop_allowed(pcm, false).unwrap();
+    }
 
     #[test]
     fn rejects_streams_with_more_than_two_channels() {
@@ -379,9 +408,11 @@ impl Player {
         };
         let format = decoder.format();
         ensure_supported_channels(format)?;
+        ensure_dop_allowed(format, self.config.dop)?;
         let output = output::open(&self.config, format).context("opening the audio device")?;
         let uri = self.track.as_ref().map_or("", |track| track.uri.as_str());
         info!(%uri, output = output.description(), "playing");
+        info!("{}", self.config.dop_status());
         Ok(Playback {
             decoder,
             output,

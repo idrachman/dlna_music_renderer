@@ -48,6 +48,7 @@ struct ConfigResponse {
     default_port: u16,
     backend: String,
     output_device: Option<String>,
+    dop: bool,
     available_backends: Vec<String>,
 }
 
@@ -57,6 +58,7 @@ struct ConfigUpdate {
     renderer_port: u16,
     backend: AudioBackend,
     output_device: Option<String>,
+    dop: bool,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +159,7 @@ fn config_response(config: &Config) -> ConfigResponse {
         default_port: DEFAULT_HTTP_PORT,
         backend: config.audio.backend.config_name().to_owned(),
         output_device: config.audio.output_device.clone(),
+        dop: config.audio.dop,
         available_backends: audio::available_backends()
             .into_iter()
             .map(|backend| backend.config_name().to_owned())
@@ -273,6 +276,7 @@ async fn update_config(
     updated.http_port = update.renderer_port;
     updated.audio.backend = update.backend;
     updated.audio.output_device = update.output_device;
+    updated.audio.dop = update.dop;
     updated.save(&state.config_path).map_err(|error| {
         tracing::error!(%error, "could not save settings from the web interface");
         api_error(
@@ -325,8 +329,46 @@ fn api_error(status: StatusCode, message: String) -> (StatusCode, Json<ApiError>
 
 #[cfg(test)]
 mod tests {
-    use super::{NowPlayingResponse, now_playing_response};
-    use crate::{audio::PlayerHandle, renderer::Renderer};
+    use std::sync::Arc;
+
+    use axum::{Json, extract::State};
+    use tokio::sync::{Mutex, watch};
+
+    use super::{FrontendState, NowPlayingResponse, now_playing_response, update_config};
+    use crate::{audio::PlayerHandle, config::Config, renderer::Renderer};
+
+    #[tokio::test]
+    async fn saving_from_the_web_page_stores_the_dop_switch() {
+        let path = std::env::temp_dir().join(format!("renderer-{}.toml", uuid::Uuid::new_v4()));
+        let state = FrontendState {
+            renderer: Arc::new(Renderer::new(
+                "test".to_owned(),
+                "Test".to_owned(),
+                PlayerHandle::detached(),
+            )),
+            config: Arc::new(Mutex::new(Config::default())),
+            config_path: path.clone(),
+            exit: watch::channel(None).0,
+        };
+        let update = serde_json::from_value(serde_json::json!({
+            "renderer_name": "Test",
+            "renderer_port": 49494,
+            "backend": Config::default().audio.backend,
+            "output_device": null,
+            "dop": true,
+        }))
+        .unwrap();
+
+        let response = update_config(State(state), Json(update)).await;
+        let saved = Config::load_or_create(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        let Ok(Json(response)) = response else {
+            panic!("saving failed");
+        };
+        assert!(response.dop);
+        assert!(saved.audio.dop);
+    }
 
     const DIDL: &str = r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>So What</dc:title><upnp:artist>Miles Davis</upnp:artist><res protocolInfo="http-get:*:audio/flac:*" duration="0:09:22.000">http://media/so-what.flac</res></item></DIDL-Lite>"#;
 

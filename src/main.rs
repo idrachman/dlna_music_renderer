@@ -38,13 +38,15 @@ async fn main() -> anyhow::Result<()> {
     info!(name = %config.friendly_name, uuid = %config.uuid, settings = %config_path.display(), "starting renderer");
 
     check_output_device(&config.audio);
+    info!("{}", config.audio.dop_status());
 
     let (player, player_inbox) = audio::channel();
-    let renderer = Arc::new(Renderer::new(
+    let renderer = Renderer::new(
         config.uuid.clone(),
         config.friendly_name.clone(),
         player.clone(),
-    ));
+    );
+    let renderer = Arc::new(renderer.with_dop(config.audio.dop));
     let player_thread = audio::spawn(player_inbox, config.audio.clone(), Arc::clone(&renderer))
         .context("starting the player thread")?;
     tokio::spawn(persist_friendly_name(

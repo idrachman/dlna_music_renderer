@@ -94,7 +94,7 @@ impl AudioBackend {
 }
 
 /// `[audio]` section of `renderer.toml`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
     pub backend: AudioBackend,
@@ -102,6 +102,31 @@ pub struct AudioConfig {
     /// or an ALSA PCM name such as `hw:CARD=DAC,DEV=0`. Unset means the
     /// system default device. Run with `--list-devices` to see the names.
     pub output_device: Option<String>,
+    /// Send DSD tracks as DoP (DSD over PCM). Off by default: turn on only
+    /// for a DAC with DoP support, as others play it as noise. While off,
+    /// DSD tracks are refused.
+    pub dop: bool,
+}
+
+impl AudioConfig {
+    /// The DoP setting as one line for the terminal.
+    pub fn dop_status(&self) -> &'static str {
+        if self.dop {
+            "DSD over PCM (DoP): On"
+        } else {
+            "DSD over PCM (DoP): Off"
+        }
+    }
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            backend: AudioBackend::default(),
+            output_device: None,
+            dop: false,
+        }
+    }
 }
 
 impl Config {
@@ -278,6 +303,17 @@ output_device = \"Some ASIO Driver\"
             Some("Some ASIO Driver")
         );
         assert!(saved.contains("asio"));
+    }
+
+    /// DoP is noise on a DAC without it, so it has to be asked for.
+    #[test]
+    fn dop_is_off_unless_the_file_turns_it_on() {
+        let missing: Config = toml::from_str("[audio]").unwrap();
+        assert!(!missing.audio.dop);
+        assert!(!Config::default().audio.dop);
+
+        let on: Config = toml::from_str("[audio]\ndop = true").unwrap();
+        assert!(on.audio.dop);
     }
 
     #[cfg(target_os = "macos")]

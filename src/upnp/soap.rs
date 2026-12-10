@@ -29,6 +29,8 @@ impl UpnpError {
     pub const SEEK_MODE_NOT_SUPPORTED: Self = Self::new(710, "Seek mode not supported");
     pub const ILLEGAL_SEEK_TARGET: Self = Self::new(711, "Illegal seek target");
     pub const ILLEGAL_MIME_TYPE: Self = Self::new(714, "Illegal MIME-type");
+    /// 714 as above, saying why a DSD track is refused.
+    pub const DOP_NOT_SUPPORTED: Self = Self::new(714, "DSD as DoP not supported");
     pub const INVALID_INSTANCE_ID: Self = Self::new(718, "Invalid InstanceID");
     // RenderingControl
     pub const INVALID_PRESET_NAME: Self = Self::new(701, "Invalid Name");

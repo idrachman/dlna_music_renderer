@@ -9,7 +9,7 @@ use super::{
     soap::{Request, UpnpError},
 };
 use crate::{
-    didl::{self, FormatCheck},
+    didl,
     renderer::{ControlProtocol, Renderer, TransportSnapshot, TransportState},
     xml,
 };
@@ -528,11 +528,9 @@ impl OpenHomePlaylist {
                     return Err(UpnpError::INVALID_ARGS);
                 }
                 let metadata = request.arg("Metadata")?.to_owned();
-                if didl::check_format(&uri, didl::parse(&metadata).as_ref())
-                    == FormatCheck::Unsupported
-                {
-                    return Err(UpnpError::ILLEGAL_MIME_TYPE);
-                }
+                self.renderer
+                    .check_playable(&uri, didl::parse(&metadata).as_ref())
+                    .map_err(UpnpError::from)?;
                 let mut state = self.state();
                 if state.tracks.len() >= MAX_TRACKS {
                     return Err(UpnpError::PLAYLIST_FULL);
@@ -894,6 +892,22 @@ mod tests {
         );
         assert!(playlist.snapshot().tracks.is_empty());
         assert_eq!(renderer.snapshot().state, TransportState::NoMedia);
+    }
+
+    #[test]
+    fn dsd_tracks_are_rejected_when_inserted_with_dop_off() {
+        let renderer = Renderer::new("test".to_owned(), "Test".to_owned(), audio::channel().0);
+        let playlist = OpenHomePlaylist::new(Arc::new(renderer.with_dop(false)));
+
+        let error = playlist
+            .invoke(&request(
+                "Insert",
+                "<AfterId>0</AfterId><Uri>http://media/a.dsf</Uri><Metadata></Metadata>",
+            ))
+            .unwrap_err();
+
+        assert_eq!(error.description, "DSD as DoP not supported");
+        assert!(playlist.snapshot().tracks.is_empty());
     }
 
     #[test]

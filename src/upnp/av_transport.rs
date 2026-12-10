@@ -169,6 +169,7 @@ impl From<TransportError> for UpnpError {
             TransportError::NoMedia => UpnpError::NO_CONTENTS,
             TransportError::TransitionNotAvailable => UpnpError::TRANSITION_NOT_AVAILABLE,
             TransportError::UnsupportedFormat => UpnpError::ILLEGAL_MIME_TYPE,
+            TransportError::DopNotSupported => UpnpError::DOP_NOT_SUPPORTED,
             TransportError::IllegalSeekTarget => UpnpError::ILLEGAL_SEEK_TARGET,
         }
     }

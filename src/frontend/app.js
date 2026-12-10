@@ -98,6 +98,7 @@ async function initialize() {
     );
     nameInput.value = currentConfig.renderer_name;
     portInput.value = currentConfig.renderer_port;
+    form.elements.dop.value = currentConfig.dop ? "on" : "off";
     document.querySelector("#default-port").textContent = currentConfig.default_port;
 
     backendSelect.replaceChildren(
@@ -165,6 +166,7 @@ async function saveConfig() {
         renderer_port: Number(portInput.value),
         backend: backendSelect.value,
         output_device: deviceSelect.value || null,
+        dop: form.elements.dop.value === "on",
       }),
     });
     nameInput.value = currentConfig.renderer_name;

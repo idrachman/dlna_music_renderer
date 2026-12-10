@@ -42,6 +42,8 @@ pub enum PlaybackError {
     DeviceInUse { device: String },
     #[cfg(any(windows, target_os = "linux"))]
     DeviceNotFound { device: String },
+    /// A DSD track, while DoP is turned off in the settings.
+    DopDisabled,
     /// The file could not be opened or is in a format this renderer cannot play.
     UnsupportedFile { reason: String },
     /// The media server could not be reached or refused the request.
@@ -117,6 +119,9 @@ impl fmt::Display for PlaybackError {
             ),
             #[cfg(any(windows, target_os = "linux"))]
             Self::DeviceNotFound { device } => write!(f, "{device} was not found"),
+            Self::DopDisabled => f.write_str(
+                "DSD as DoP not supported: DSD over PCM (DoP) is turned off under Audio output",
+            ),
             Self::UnsupportedFile { reason } => write!(f, "Cannot play this file: {reason}"),
             Self::MediaServer { reason } => write!(f, "Media server problem: {reason}"),
         }

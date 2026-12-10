@@ -119,6 +119,33 @@ pub fn check_format(uri: &str, metadata: Option<&TrackMetadata>) -> FormatCheck 
     }
 }
 
+/// Whether the metadata or the URI says this is a DSD file (DSF or DSDIFF).
+pub fn is_dsd(uri: &str, metadata: Option<&TrackMetadata>) -> bool {
+    let dsd_mime = metadata
+        .and_then(|meta| meta.resource_for(uri))
+        .and_then(Resource::mime_type)
+        .map(|mime| {
+            mime.split(';')
+                .next()
+                .unwrap_or(mime)
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .is_some_and(|mime| {
+            matches!(
+                mime.strip_prefix("audio/")
+                    .map(|kind| kind.trim_start_matches("x-")),
+                Some("dsf" | "dff" | "dsd")
+            )
+        });
+    let path = uri
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(uri)
+        .to_ascii_lowercase();
+    dsd_mime || path.ends_with(".dsf") || path.ends_with(".dff")
+}
+
 /// Parses the first `<item>` of a DIDL-Lite document.
 ///
 /// Returns `None` for empty or malformed metadata; control points send all

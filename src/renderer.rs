@@ -135,6 +135,8 @@ pub enum TransportError {
     NoMedia,
     TransitionNotAvailable,
     UnsupportedFormat,
+    /// A DSD track, while DoP is turned off in the settings.
+    DopNotSupported,
     IllegalSeekTarget,
 }
 
@@ -218,6 +220,8 @@ pub struct Renderer {
     /// A `ControlProtocol` as `u8`, or `ControlProtocol::NONE`. Kept out of
     /// the transport snapshot so recording it never triggers an event.
     controller: AtomicU8,
+    /// Whether DSD tracks are accepted, to be sent as DoP.
+    dop: bool,
 }
 
 impl Renderer {
@@ -246,7 +250,31 @@ impl Renderer {
             }),
             player,
             controller: AtomicU8::new(ControlProtocol::NONE),
+            dop: true,
         }
+    }
+
+    /// Sets whether DSD tracks are accepted (`[audio] dop`).
+    pub fn with_dop(mut self, dop: bool) -> Self {
+        self.dop = dop;
+        self
+    }
+
+    /// Refuses a track that is known, before fetching it, to be unplayable,
+    /// so the control point hears why. One that gives nothing away is
+    /// accepted, and the player judges it once it has the stream.
+    pub fn check_playable(
+        &self,
+        uri: &str,
+        track: Option<&TrackMetadata>,
+    ) -> Result<(), TransportError> {
+        if didl::check_format(uri, track) == FormatCheck::Unsupported {
+            return Err(TransportError::UnsupportedFormat);
+        }
+        if !self.dop && didl::is_dsd(uri, track) {
+            return Err(TransportError::DopNotSupported);
+        }
+        Ok(())
     }
 
     /// Records the protocol of a transport action that just succeeded.
@@ -307,8 +335,8 @@ impl Renderer {
 
     pub fn set_uri(&self, uri: String, metadata: String) -> Result<(), TransportError> {
         let track = didl::parse(&metadata);
-        if !uri.is_empty() && didl::check_format(&uri, track.as_ref()) == FormatCheck::Unsupported {
-            return Err(TransportError::UnsupportedFormat);
+        if !uri.is_empty() {
+            self.check_playable(&uri, track.as_ref())?;
         }
         let command = self.update(|state| {
             state.uri = uri;
@@ -342,8 +370,8 @@ impl Renderer {
     /// clears it.
     pub fn set_next_uri(&self, uri: String, metadata: String) -> Result<(), TransportError> {
         let track = didl::parse(&metadata);
-        if !uri.is_empty() && didl::check_format(&uri, track.as_ref()) == FormatCheck::Unsupported {
-            return Err(TransportError::UnsupportedFormat);
+        if !uri.is_empty() {
+            self.check_playable(&uri, track.as_ref())?;
         }
         let command = self.update(|state| {
             if uri.is_empty() {
@@ -707,6 +735,39 @@ mod tests {
         let _ = inbox.try_recv(); // Load
         assert!(matches!(inbox.try_recv(), Ok(Command::LoadNext { .. })));
         assert!(matches!(inbox.try_recv(), Ok(Command::ClearNext)));
+    }
+
+    #[test]
+    fn dsd_is_rejected_up_front_when_dop_is_off() {
+        let renderer = renderer().with_dop(false);
+        let by_mime = r#"<DIDL-Lite><item><res protocolInfo="http-get:*:audio/x-dsf:*">http://media/1</res></item></DIDL-Lite>"#;
+        for (uri, metadata) in [
+            ("http://media/song.dsf", ""),
+            ("http://media/song.DFF?id=1", ""),
+            ("http://media/1", by_mime),
+        ] {
+            assert_eq!(
+                renderer.set_uri(uri.to_owned(), metadata.to_owned()),
+                Err(TransportError::DopNotSupported),
+                "{uri}"
+            );
+            assert_eq!(
+                renderer.set_next_uri(uri.to_owned(), metadata.to_owned()),
+                Err(TransportError::DopNotSupported),
+                "{uri}"
+            );
+        }
+        assert_eq!(renderer.snapshot().state, TransportState::NoMedia);
+        renderer
+            .set_uri("http://media/song.flac".to_owned(), String::new())
+            .unwrap();
+    }
+
+    #[test]
+    fn dsd_is_accepted_when_dop_is_on() {
+        renderer()
+            .set_uri("http://media/song.dsf".to_owned(), String::new())
+            .unwrap();
     }
 
     #[test]

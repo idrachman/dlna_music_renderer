@@ -228,6 +228,68 @@ select:focus {
   font-size: 12px;
 }
 
+.switch-field {
+  margin: 22px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.switch-field legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.switch {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid #d8e0dc;
+  border-radius: 11px;
+  background: #f4f8f5;
+}
+
+.switch label {
+  position: relative;
+  cursor: pointer;
+}
+
+/* The radio stays focusable; its label text is what is seen. */
+.switch input {
+  position: absolute;
+  min-height: 0;
+  opacity: 0;
+}
+
+.switch span {
+  display: block;
+  min-width: 64px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.switch input:checked + span {
+  background: #176d56;
+  color: #fff;
+}
+
+.switch input:focus-visible + span {
+  box-shadow: 0 0 0 3px rgba(44, 133, 101, 0.35);
+}
+
+.switch-field small {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
 .protocol-badge {
   flex: 0 0 auto;
   height: 40px;
