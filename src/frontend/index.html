@@ -84,6 +84,16 @@
             <small id="dop-help">Turn on only if your DAC supports DoP. Otherwise,
               native DSD must be supported by the Output Device.</small>
           </fieldset>
+          <fieldset class="switch-field" aria-describedby="exclusive-help">
+            <legend>Exclusive mode</legend>
+            <div class="switch">
+              <label><input type="radio" name="exclusive" value="off"><span>Off</span></label>
+              <label><input type="radio" name="exclusive" value="on" checked><span>On</span></label>
+            </div>
+            <small id="exclusive-help">While a track plays, only this renderer can use the
+              output device, so no other app's sound is mixed in. Keep on for bit-perfect
+              playback and DoP. ASIO is always exclusive.</small>
+          </fieldset>
         </div>
       </section>
 

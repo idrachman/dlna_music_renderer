@@ -278,6 +278,15 @@ select:focus {
   color: #fff;
 }
 
+/* A switch fixed by the backend, such as exclusive mode on ASIO. */
+.switch label:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.switch input:disabled + span {
+  opacity: 0.55;
+}
+
 .switch input:focus-visible + span {
   box-shadow: 0 0 0 3px rgba(44, 133, 101, 0.35);
 }

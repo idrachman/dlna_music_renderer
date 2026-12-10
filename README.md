@@ -117,6 +117,7 @@ output_device = "Speakers (HIFI USB AUDIO)"
 | `[audio] backend` | `wasapi` or `asio` on Windows, `alsa` on Linux. |
 | `[audio] output_device` | The exact device name as printed by `--list-devices`, for example a WASAPI device name, an ASIO driver name, or an ALSA name such as `hw:CARD=DAC,DEV=0`. Leave it out to use the system default device. On Linux, use a `hw:` device for bit-perfect output. |
 | `[audio] dop` | `false` (default) refuses DSD tracks and tells the control point "DSD as DoP not supported". `true` sends them as DoP; Settings page, under Audio output. |
+| `[audio] exclusive` | `true` (default): while a track plays, only the renderer can use the output device, so no other app's sound is mixed in. On macOS this takes the device in hog mode. ASIO is always exclusive. Not yet applied by WASAPI (always exclusive) or ALSA. Settings page, under Audio output. |
 
 ## Considered but not built: DSD-to-PCM conversion
 

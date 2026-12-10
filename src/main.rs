@@ -39,6 +39,7 @@ async fn main() -> anyhow::Result<()> {
 
     check_output_device(&config.audio);
     info!("{}", config.audio.dop_status());
+    info!("{}", config.audio.exclusive_status());
 
     let (player, player_inbox) = audio::channel();
     let renderer = Renderer::new(

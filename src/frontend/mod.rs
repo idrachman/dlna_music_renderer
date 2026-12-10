@@ -49,6 +49,7 @@ struct ConfigResponse {
     backend: String,
     output_device: Option<String>,
     dop: bool,
+    exclusive: bool,
     available_backends: Vec<String>,
 }
 
@@ -59,6 +60,7 @@ struct ConfigUpdate {
     backend: AudioBackend,
     output_device: Option<String>,
     dop: bool,
+    exclusive: bool,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +162,7 @@ fn config_response(config: &Config) -> ConfigResponse {
         backend: config.audio.backend.config_name().to_owned(),
         output_device: config.audio.output_device.clone(),
         dop: config.audio.dop,
+        exclusive: config.audio.exclusive,
         available_backends: audio::available_backends()
             .into_iter()
             .map(|backend| backend.config_name().to_owned())
@@ -277,6 +280,8 @@ async fn update_config(
     updated.audio.backend = update.backend;
     updated.audio.output_device = update.output_device;
     updated.audio.dop = update.dop;
+    // ASIO is always exclusive, so the switch cannot turn it off.
+    updated.audio.exclusive = update.exclusive || update.backend == AudioBackend::Asio;
     updated.save(&state.config_path).map_err(|error| {
         tracing::error!(%error, "could not save settings from the web interface");
         api_error(
@@ -356,6 +361,7 @@ mod tests {
             "backend": Config::default().audio.backend,
             "output_device": null,
             "dop": true,
+            "exclusive": false,
         }))
         .unwrap();
 
@@ -368,6 +374,8 @@ mod tests {
         };
         assert!(response.dop);
         assert!(saved.audio.dop);
+        assert!(!response.exclusive);
+        assert!(!saved.audio.exclusive);
     }
 
     const DIDL: &str = r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>So What</dc:title><upnp:artist>Miles Davis</upnp:artist><res protocolInfo="http-get:*:audio/flac:*" duration="0:09:22.000">http://media/so-what.flac</res></item></DIDL-Lite>"#;

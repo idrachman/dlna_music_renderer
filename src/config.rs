@@ -105,6 +105,11 @@ pub struct AudioConfig {
     /// Send DSD tracks as DoP (DSD over PCM). Off by default: turn on only
     /// for a DAC with DoP support
     pub dop: bool,
+    /// Hold the output device exclusively while playing, so no other app's
+    /// audio is mixed in. On by default. ASIO is always exclusive. Not yet
+    /// applied by the ALSA and WASAPI backends, which already open the
+    /// device exclusively (WASAPI always; ALSA for `hw:` devices).
+    pub exclusive: bool,
 }
 
 impl AudioConfig {
@@ -116,6 +121,15 @@ impl AudioConfig {
             "DSD over PCM (DoP): Off"
         }
     }
+
+    /// The exclusive-mode setting as one line for the terminal.
+    pub fn exclusive_status(&self) -> &'static str {
+        if self.exclusive || self.backend == AudioBackend::Asio {
+            "Exclusive mode: On"
+        } else {
+            "Exclusive mode: Off"
+        }
+    }
 }
 
 impl Default for AudioConfig {
@@ -124,6 +138,7 @@ impl Default for AudioConfig {
             backend: AudioBackend::default(),
             output_device: None,
             dop: false,
+            exclusive: true,
         }
     }
 }
@@ -313,6 +328,18 @@ output_device = \"Some ASIO Driver\"
 
         let on: Config = toml::from_str("[audio]\ndop = true").unwrap();
         assert!(on.audio.dop);
+    }
+
+    /// Exclusive mode keeps other apps' audio out of a bit-perfect stream,
+    /// so a file without the setting gets it on.
+    #[test]
+    fn exclusive_is_on_unless_the_file_turns_it_off() {
+        let missing: Config = toml::from_str("").unwrap();
+        assert!(missing.audio.exclusive);
+        assert!(Config::default().audio.exclusive);
+
+        let off: Config = toml::from_str("[audio]\nexclusive = false").unwrap();
+        assert!(!off.audio.exclusive);
     }
 
     #[cfg(target_os = "macos")]

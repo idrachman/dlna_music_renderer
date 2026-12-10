@@ -3,6 +3,10 @@
 //! Streams are opened at the source sample rate and use an integer device
 //! format whenever possible. CoreAudio float output is also supported for
 //! sources up to 24-bit, which fit exactly in `f32`.
+//!
+//! The device's physical format (what goes to the hardware) is set to an
+//! integer format with at least the source's bits, since CoreAudio converts
+//! our samples to it. In exclusive mode the device is held in hog mode.
 
 use std::{
     collections::VecDeque,
@@ -17,6 +21,7 @@ use cpal::{
 };
 use tracing::{info, warn};
 
+use super::device_props::{self, HogMode};
 use crate::audio::{
     format::StreamFormat,
     output::{DeviceInfo, OutputStream, RateSupport},
@@ -150,10 +155,28 @@ fn find_config(
 pub fn open(
     device_name: Option<&str>,
     format: StreamFormat,
+    exclusive: bool,
 ) -> anyhow::Result<Box<dyn OutputStream>> {
     let device = find_device(device_name)?;
     let actual_name = device.description()?.name().to_owned();
+    let device_id = device_props::device_id(device.id()?.id())
+        .with_context(|| format!("finding {actual_name} in CoreAudio"))?;
     let (config, sample_format) = find_config(&device, format)?;
+    // Taken before the stream is built, so that no other app is mixed in
+    // from the first sample, and held until the stream is dropped.
+    let hog = if exclusive {
+        Some(HogMode::take(device_id, &actual_name)?)
+    } else {
+        None
+    };
+    // CPAL sets only the rate, so the hardware would keep whatever bit depth
+    // it had; set one that holds every bit of this stream.
+    let wanted = device_props::set_physical_format(
+        device_id,
+        format.sample_rate,
+        format.bits_per_sample,
+        &actual_name,
+    )?;
     let ring = Arc::new((
         Mutex::new(Ring::new(format.channels as usize)),
         Condvar::new(),
@@ -197,10 +220,26 @@ pub fn open(
     };
     stream.play()?;
 
-    let description = format!("CoreAudio: {actual_name}, {format}, {sample_format:?}");
+    // What the hardware really runs at: CoreAudio converts our samples to
+    // this, so it must hold every source bit for playback to be bit-perfect.
+    // Building the stream can reset the hardware format; put it back if so.
+    let mut physical = device_props::physical_format(device_id)?;
+    if physical != wanted {
+        physical = device_props::set_physical_format(
+            device_id,
+            format.sample_rate,
+            format.bits_per_sample,
+            &actual_name,
+        )?;
+    }
+    let mode = if hog.is_some() { "exclusive" } else { "shared" };
+    let description = format!(
+        "CoreAudio {mode}: {actual_name}, {format}, sent as {sample_format:?}, device runs at {physical}"
+    );
     info!("{description}");
     Ok(Box::new(CoreAudioStream {
         _stream: stream,
+        _hog: hog,
         ring,
         channels: format.channels as usize,
         description,
@@ -257,6 +296,9 @@ fn sample_to_f32(sample: i32) -> f32 {
 
 struct CoreAudioStream {
     _stream: Stream,
+    /// Declared after `_stream` so the stream stops before the device is
+    /// released to other apps.
+    _hog: Option<HogMode>,
     ring: Arc<(Mutex<Ring>, Condvar)>,
     channels: usize,
     description: String,

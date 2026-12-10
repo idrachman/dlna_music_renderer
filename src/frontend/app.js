@@ -99,6 +99,7 @@ async function initialize() {
     nameInput.value = currentConfig.renderer_name;
     portInput.value = currentConfig.renderer_port;
     form.elements.dop.value = currentConfig.dop ? "on" : "off";
+    form.elements.exclusive.value = currentConfig.exclusive ? "on" : "off";
     document.querySelector("#default-port").textContent = currentConfig.default_port;
 
     backendSelect.replaceChildren(
@@ -111,6 +112,7 @@ async function initialize() {
       deviceCount.textContent = "No audio backend is available in this build.";
     } else {
       backendSelect.value = currentConfig.backend;
+      updateExclusiveLock();
       await loadDevices(currentConfig.output_device);
     }
   } catch (error) {
@@ -149,7 +151,15 @@ async function refreshNowPlaying() {
   }
 }
 
+// ASIO drivers always own the device, so exclusive mode is fixed on there.
+function updateExclusiveLock() {
+  const asio = backendSelect.value === "asio";
+  if (asio) form.elements.exclusive.value = "on";
+  for (const radio of form.elements.exclusive) radio.disabled = asio;
+}
+
 backendSelect.addEventListener("change", () => {
+  updateExclusiveLock();
   loadDevices(undefined);
 });
 
@@ -167,6 +177,7 @@ async function saveConfig() {
         backend: backendSelect.value,
         output_device: deviceSelect.value || null,
         dop: form.elements.dop.value === "on",
+        exclusive: form.elements.exclusive.value === "on",
       }),
     });
     nameInput.value = currentConfig.renderer_name;

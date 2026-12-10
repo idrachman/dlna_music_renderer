@@ -149,7 +149,7 @@ fn open_backend(
         AudioBackend::CoreAudio => {
             #[cfg(target_os = "macos")]
             {
-                core_audio::open(device, format)
+                core_audio::open(device, format, config.exclusive)
             }
             #[cfg(not(target_os = "macos"))]
             {

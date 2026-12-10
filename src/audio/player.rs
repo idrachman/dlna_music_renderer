@@ -413,6 +413,7 @@ impl Player {
         let uri = self.track.as_ref().map_or("", |track| track.uri.as_str());
         info!(%uri, output = output.description(), "playing");
         info!("{}", self.config.dop_status());
+        info!("{}", self.config.exclusive_status());
         Ok(Playback {
             decoder,
             output,
