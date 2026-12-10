@@ -4,7 +4,7 @@ A bit-perfect, gapless UPnP/DLNA audio renderer for Windows and Linux, written i
 
 The renderer turns a computer connected to a DAC or sound card into a network music player. It shows up on your home network as a *media renderer*, so a DLNA control point app such as BubbleUPnP, JPlay or DLNA Music Controller can send music from a media server (MinimServer, Asset UPnP, Plex and others) to it. The renderer fetches each track over HTTP, decodes it and plays it on the chosen audio device.
 
-Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered or volume-scaled. If a device can't play a stream exactly as it is, the renderer reports an error rather than converting the audio without telling you.  Tracks play at the resolution (such as 16bit/44.1K sample rate - CD redbook) streamed to the renderer.  Only the formats shown below are supported. DSD files are sent as DoP (DSD over PCM), which needs a DAC that supports DoP.
+Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered or volume-scaled. If a device can't play a stream exactly as it is, the renderer reports an error rather than converting the audio without telling you.  Tracks play at the resolution (such as 16bit/44.1K sample rate - CD redbook) streamed to the renderer.  Only the formats shown below are supported. DSD files are sent as DoP (DSD over PCM), which needs a DAC that supports DoP; it is off by default and turned on from the settings page.
 
 ## Features
 
@@ -116,7 +116,17 @@ output_device = "Speakers (HIFI USB AUDIO)"
 | `advertise_ip` | Optional. The address to announce on the network. Unset means it's detected automatically; set it on machines with several network adapters. |
 | `[audio] backend` | `wasapi` or `asio` on Windows, `alsa` on Linux. |
 | `[audio] output_device` | The exact device name as printed by `--list-devices`, for example a WASAPI device name, an ASIO driver name, or an ALSA name such as `hw:CARD=DAC,DEV=0`. Leave it out to use the system default device. On Linux, use a `hw:` device for bit-perfect output. |
-| `[audio] dop` | `false` (default) refuses DSD tracks and tells the control point "DSD as DoP not supported". `true` sends them as DoP; use it only with a DAC that supports DoP, as others play them as noise. Also on the settings page, under Audio output. |
+| `[audio] dop` | `false` (default) refuses DSD tracks and tells the control point "DSD as DoP not supported". `true` sends them as DoP; Settings page, under Audio output. |
+
+## Considered but not built: DSD-to-PCM conversion
+
+Converting DSD to PCM would let devices without DoP support, such as onboard sound cards, play DSD files. It has **intentionally not been built, because the result is not bit-perfect**. On those devices, leave DoP off and DSD tracks are refused with an error.
+
+If it were added, it would likely work like this:
+
+- A converter inside the renderer that low-pass filters the DSD stream, downsamples it and dithers it to 24-bit PCM.
+- An opt-in setting, with *Now playing* showing that the track is being converted.
+- A choice of output rate (88.2, 176.4 or 352.8 kHz) and gain (0 or +6 dB).
 
 ## Limitations
 

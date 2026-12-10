@@ -103,8 +103,7 @@ pub struct AudioConfig {
     /// system default device. Run with `--list-devices` to see the names.
     pub output_device: Option<String>,
     /// Send DSD tracks as DoP (DSD over PCM). Off by default: turn on only
-    /// for a DAC with DoP support, as others play it as noise. While off,
-    /// DSD tracks are refused.
+    /// for a DAC with DoP support
     pub dop: bool,
 }
 
