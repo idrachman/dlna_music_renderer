@@ -32,7 +32,25 @@ const PROTOCOL_BADGES = {
   upnp: { src: "/assets/upnp.png", label: "Controlled via DLNA / UPnP AV" },
 };
 
+const PROTOCOL_NAMES = { openhome: "OpenHome", upnp: "DLNA" };
+
+// One indicator in the header panel: a dot that is lit when `active`.
+function setIndicator(id, text, active) {
+  const item = document.querySelector(`#${id}`);
+  item.classList.toggle("active", active);
+  item.querySelector(".status-value").textContent = text;
+}
+
+// The saved DoP and exclusive settings; ASIO is always exclusive.
+function showSettingsStatus() {
+  setIndicator("status-dop", currentConfig.dop ? "On" : "Off", currentConfig.dop);
+  const exclusive = currentConfig.exclusive || currentConfig.backend === "asio";
+  setIndicator("status-exclusive", exclusive ? "On" : "Off", exclusive);
+}
+
 function showProtocol(protocol) {
+  const name = PROTOCOL_NAMES[protocol];
+  setIndicator("status-protocol", name || "None yet", Boolean(name));
   const badge = PROTOCOL_BADGES[protocol];
   nowPlayingProtocol.hidden = !badge;
   if (!badge) return;
@@ -100,6 +118,7 @@ async function initialize() {
     portInput.value = currentConfig.renderer_port;
     form.elements.dop.value = currentConfig.dop ? "on" : "off";
     form.elements.exclusive.value = currentConfig.exclusive ? "on" : "off";
+    showSettingsStatus();
     document.querySelector("#default-port").textContent = currentConfig.default_port;
 
     backendSelect.replaceChildren(
@@ -181,6 +200,7 @@ async function saveConfig() {
       }),
     });
     nameInput.value = currentConfig.renderer_name;
+    showSettingsStatus();
     return true;
   } catch (error) {
     showStatus(error.message, true);

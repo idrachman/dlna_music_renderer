@@ -36,6 +36,62 @@ body {
   margin: 0 0 34px 4px;
 }
 
+.page-header > div:nth-child(2) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Active settings, right-aligned beside the title. */
+.header-status {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 8px;
+  margin: 0 0 0 auto;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 6px 16px rgba(26, 70, 57, 0.08);
+}
+
+.status-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  font-size: 12px;
+}
+
+.status-item dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.status-item dd {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c3ccc8;
+}
+
+.status-item.active dd {
+  color: var(--green);
+}
+
+.status-item.active .status-dot {
+  background: #1f9a6f;
+  box-shadow: 0 0 0 3px rgba(31, 154, 111, 0.18);
+}
+
 .brand-mark {
   display: grid;
   width: 48px;
@@ -506,6 +562,19 @@ code {
   .shell {
     width: min(100% - 28px, 540px);
     padding-top: 42px;
+  }
+
+  .page-header {
+    flex-wrap: wrap;
+  }
+
+  .page-header > div:nth-child(2) {
+    flex-basis: calc(100% - 67px);
+  }
+
+  .header-status {
+    width: 100%;
+    margin-left: 0;
   }
 
   .settings-section {
