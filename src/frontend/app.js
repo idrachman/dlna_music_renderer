@@ -77,14 +77,23 @@ async function requestJson(url, options) {
   return body;
 }
 
+// Bumped on every device request, so a slow reply for a backend the user has
+// since switched away from is dropped instead of overwriting the newer list.
+let deviceRequestId = 0;
+
 async function loadDevices(selectedDevice) {
+  const requestId = ++deviceRequestId;
   const backend = backendSelect.value;
   deviceSelect.replaceChildren(new Option("System default", ""));
   deviceSelect.disabled = true;
   deviceCount.textContent = "Searching for output devices...";
 
   try {
-    const devices = await requestJson(`/api/devices?backend=${encodeURIComponent(backend)}`);
+    const devices = await requestJson(
+      `/api/devices?backend=${encodeURIComponent(backend)}`,
+      { cache: "no-store" },
+    );
+    if (requestId !== deviceRequestId) return;
     for (const device of devices) {
       const suffix = device.is_default ? " (system default)" : "";
       deviceSelect.add(new Option(`${device.name}${suffix}`, device.name));
@@ -98,6 +107,7 @@ async function loadDevices(selectedDevice) {
       ? "1 output device found on this computer."
       : `${devices.length} output devices found on this computer.`;
   } catch (error) {
+    if (requestId !== deviceRequestId) return;
     deviceCount.textContent = error.message;
     showStatus("Could not load output devices.", true);
   }
@@ -177,9 +187,14 @@ function updateExclusiveLock() {
   for (const radio of form.elements.exclusive) radio.disabled = asio;
 }
 
+// Every backend change re-lists the devices. Switching back to the saved
+// backend preselects the saved device again.
 backendSelect.addEventListener("change", () => {
   updateExclusiveLock();
-  loadDevices(undefined);
+  const saved = backendSelect.value === currentConfig.backend
+    ? currentConfig.output_device
+    : undefined;
+  loadDevices(saved);
 });
 
 async function saveConfig() {
