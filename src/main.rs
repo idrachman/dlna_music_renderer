@@ -35,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
     let config_path = Config::default_path()?;
     let config = Config::load_or_create(&config_path)?;
     let shared_config = Arc::new(Mutex::new(config.clone()));
-    info!(name = %config.friendly_name, uuid = %config.uuid, settings = %config_path.display(), "starting renderer");
+    info!(version = env!("CARGO_PKG_VERSION"), name = %config.friendly_name, uuid = %config.uuid, settings = %config_path.display(), "starting renderer");
 
     check_output_device(&config.audio);
     info!("{}", config.audio.dop_status());
