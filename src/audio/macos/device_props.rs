@@ -29,6 +29,8 @@ use objc2_core_audio_types::{
 use objc2_core_foundation::CFString;
 use tracing::warn;
 
+use crate::audio::failure::PlaybackError;
+
 /// `kAudioDevicePropertyHogMode` value meaning no process holds the device.
 const NO_OWNER: i32 = -1;
 
@@ -134,6 +136,11 @@ fn set_hog_owner(device: AudioObjectID, owner: i32) -> anyhow::Result<()> {
 /// the next track before closing the last one does not release the device.
 static HOG_HOLDERS: Mutex<Option<HashMap<AudioObjectID, usize>>> = Mutex::new(None);
 
+/// The page shows the short reason; `detail` goes to the log with it.
+fn unavailable(detail: String) -> anyhow::Error {
+    anyhow::anyhow!(PlaybackError::ExclusiveUnavailable).context(detail)
+}
+
 /// Exclusive (hog) mode on one device, released when dropped. While held, no
 /// other process can play to the device, so nothing is mixed into our stream.
 pub struct HogMode {
@@ -148,17 +155,19 @@ impl HogMode {
 
         let owner = hog_owner(device)?;
         if owner != NO_OWNER && owner != me {
-            bail!(
-                "{device_label} is being used exclusively by another app (process {owner}); \
-                 close that app or turn off Exclusive mode"
-            );
+            return Err(unavailable(format!(
+                "{device_label} is being used exclusively by another app (process {owner})"
+            )));
         }
         if owner != me {
-            set_hog_owner(device, me)
-                .with_context(|| format!("taking {device_label} in exclusive mode"))?;
+            set_hog_owner(device, me).map_err(|error| {
+                unavailable(format!("taking {device_label} in exclusive mode: {error:#}"))
+            })?;
             let owner = hog_owner(device)?;
             if owner != me {
-                bail!("{device_label} could not be taken in exclusive mode (owner is {owner})");
+                return Err(unavailable(format!(
+                    "{device_label} could not be taken in exclusive mode (owner is {owner})"
+                )));
             }
         }
         *holders.entry(device).or_insert(0) += 1;

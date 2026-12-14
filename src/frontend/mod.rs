@@ -12,7 +12,7 @@ use tokio::sync::{Mutex, watch};
 
 use crate::{
     audio::{self, DeviceInfo},
-    config::{AudioBackend, Config, DEFAULT_HTTP_PORT},
+    config::{AudioBackend, Config, DEFAULT_HTTP_PORT, DeviceAccess},
     renderer::{
         ControlProtocol, Renderer, TransportSnapshot, TransportState, validate_friendly_name,
     },
@@ -57,6 +57,8 @@ struct ConfigResponse {
     output_device: Option<String>,
     dop: bool,
     exclusive: bool,
+    /// Exclusive, but the sample format may be changed on the way.
+    may_convert: bool,
     available_backends: Vec<String>,
 }
 
@@ -67,7 +69,6 @@ struct ConfigUpdate {
     backend: AudioBackend,
     output_device: Option<String>,
     dop: bool,
-    exclusive: bool,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +80,17 @@ struct DeviceQuery {
 struct DeviceResponse {
     name: String,
     is_default: bool,
+    /// `Exclusive`, `Shared` and so on. Only ALSA devices differ.
+    access: Option<&'static str>,
+}
+
+fn device_response(backend: AudioBackend, device: DeviceInfo) -> DeviceResponse {
+    DeviceResponse {
+        access: (backend == AudioBackend::Alsa)
+            .then(|| backend.device_access(Some(&device.name)).label()),
+        name: device.name,
+        is_default: device.is_default,
+    }
 }
 
 /// The current track, from the metadata the control point sent.
@@ -178,7 +190,8 @@ fn config_response(config: &Config) -> ConfigResponse {
         backend: config.audio.backend.config_name().to_owned(),
         output_device: config.audio.output_device.clone(),
         dop: config.audio.dop,
-        exclusive: config.audio.exclusive,
+        exclusive: config.audio.access() != DeviceAccess::Shared,
+        may_convert: config.audio.access() == DeviceAccess::ExclusiveMayConvert,
         available_backends: audio::available_backends()
             .into_iter()
             .map(|backend| backend.config_name().to_owned())
@@ -209,7 +222,6 @@ fn now_playing_response(
     snapshot: &TransportSnapshot,
     controller: Option<ControlProtocol>,
 ) -> NowPlayingResponse {
-    let non_empty = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
     let track = snapshot.track.as_ref();
     NowPlayingResponse {
         state: match snapshot.state {
@@ -218,8 +230,8 @@ fn now_playing_response(
             TransportState::Playing => "playing",
             TransportState::Paused => "paused",
         },
-        title: track.and_then(|track| non_empty(&track.title)),
-        artist: track.and_then(|track| non_empty(&track.artist)),
+        title: track.and_then(|track| track.title.clone()),
+        artist: track.and_then(|track| track.artist.clone()),
         duration_seconds: snapshot.duration_seconds(),
         format: snapshot.decoded_format.clone(),
         error: snapshot.failure.clone(),
@@ -261,10 +273,7 @@ async fn get_devices(Query(query): Query<DeviceQuery>) -> ApiResult<Json<Vec<Dev
     Ok(Json(
         devices
             .into_iter()
-            .map(|device| DeviceResponse {
-                name: device.name,
-                is_default: device.is_default,
-            })
+            .map(|device| device_response(query.backend, device))
             .collect(),
     ))
 }
@@ -308,8 +317,6 @@ async fn update_config(
     updated.audio.backend = update.backend;
     updated.audio.output_device = update.output_device;
     updated.audio.dop = update.dop;
-    // ASIO is always exclusive, so the switch cannot turn it off.
-    updated.audio.exclusive = update.exclusive || update.backend == AudioBackend::Asio;
     updated.save(&state.config_path).map_err(|error| {
         tracing::error!(%error, "could not save settings from the web interface");
         api_error(
@@ -367,8 +374,43 @@ mod tests {
     use axum::{Json, extract::State};
     use tokio::sync::{Mutex, watch};
 
-    use super::{FrontendState, NowPlayingResponse, now_playing_response, update_config};
-    use crate::{audio::PlayerHandle, config::Config, renderer::Renderer, upnp::OpenHomePlaylist};
+    use super::{
+        FrontendState, INDEX_HTML, NowPlayingResponse, device_response, now_playing_response,
+        update_config,
+    };
+    use crate::{
+        audio::{DeviceInfo, PlayerHandle},
+        config::{AudioBackend, Config},
+        renderer::Renderer,
+        upnp::OpenHomePlaylist,
+    };
+
+    #[test]
+    fn only_alsa_devices_are_labelled_exclusive_or_shared() {
+        let label = |backend, name: &str| {
+            let device = DeviceInfo {
+                name: name.to_owned(),
+                is_default: false,
+                bit_perfect_formats: None,
+            };
+            device_response(backend, device).access
+        };
+        assert_eq!(label(AudioBackend::Alsa, "hw:0,0"), Some("Exclusive"));
+        assert_eq!(label(AudioBackend::Alsa, "default"), Some("Shared"));
+        assert_eq!(label(AudioBackend::Wasapi, "Speakers"), None);
+    }
+
+    // The empty value means "System default", so `required` would make the
+    // browser silently refuse to save it.
+    #[test]
+    fn the_system_default_output_device_can_be_saved() {
+        let select = INDEX_HTML
+            .split("<select id=\"output-device\"")
+            .nth(1)
+            .and_then(|rest| rest.split('>').next())
+            .expect("the settings page has an output device list");
+        assert!(!select.contains("required"));
+    }
 
     #[tokio::test]
     async fn saving_from_the_web_page_stores_the_dop_switch() {
@@ -392,7 +434,6 @@ mod tests {
             "backend": Config::default().audio.backend,
             "output_device": null,
             "dop": true,
-            "exclusive": false,
         }))
         .unwrap();
 
@@ -405,8 +446,6 @@ mod tests {
         };
         assert!(response.dop);
         assert!(saved.audio.dop);
-        assert!(!response.exclusive);
-        assert!(!saved.audio.exclusive);
     }
 
     const DIDL: &str = r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>So What</dc:title><upnp:artist>Miles Davis</upnp:artist><res protocolInfo="http-get:*:audio/flac:*" duration="0:09:22.000">http://media/so-what.flac</res></item></DIDL-Lite>"#;

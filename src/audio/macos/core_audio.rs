@@ -6,7 +6,7 @@
 //!
 //! The device's physical format (what goes to the hardware) is set to an
 //! integer format with at least the source's bits, since CoreAudio converts
-//! our samples to it. In exclusive mode the device is held in hog mode.
+//! our samples to it. The device is always held in exclusive (hog) mode.
 
 use std::{
     collections::VecDeque,
@@ -155,7 +155,6 @@ fn find_config(
 pub fn open(
     device_name: Option<&str>,
     format: StreamFormat,
-    exclusive: bool,
 ) -> anyhow::Result<Box<dyn OutputStream>> {
     let device = find_device(device_name)?;
     let actual_name = device.description()?.name().to_owned();
@@ -164,11 +163,7 @@ pub fn open(
     let (config, sample_format) = find_config(&device, format)?;
     // Taken before the stream is built, so that no other app is mixed in
     // from the first sample, and held until the stream is dropped.
-    let hog = if exclusive {
-        Some(HogMode::take(device_id, &actual_name)?)
-    } else {
-        None
-    };
+    let hog = HogMode::take(device_id, &actual_name)?;
     // CPAL sets only the rate, so the hardware would keep whatever bit depth
     // it had; set one that holds every bit of this stream.
     let wanted = device_props::set_physical_format(
@@ -232,9 +227,8 @@ pub fn open(
             &actual_name,
         )?;
     }
-    let mode = if hog.is_some() { "exclusive" } else { "shared" };
     let description = format!(
-        "CoreAudio {mode}: {actual_name}, {format}, sent as {sample_format:?}, device runs at {physical}"
+        "CoreAudio exclusive: {actual_name}, {format}, sent as {sample_format:?}, device runs at {physical}"
     );
     info!("{description}");
     Ok(Box::new(CoreAudioStream {
@@ -298,7 +292,7 @@ struct CoreAudioStream {
     _stream: Stream,
     /// Declared after `_stream` so the stream stops before the device is
     /// released to other apps.
-    _hog: Option<HogMode>,
+    _hog: HogMode,
     ring: Arc<(Mutex<Ring>, Condvar)>,
     channels: usize,
     description: String,

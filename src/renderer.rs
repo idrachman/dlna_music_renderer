@@ -108,8 +108,7 @@ impl TransportSnapshot {
     pub fn duration_seconds(&self) -> Option<u64> {
         self.track
             .as_ref()
-            .and_then(|track| track.resource_for(&self.uri))
-            .and_then(|res| res.duration_seconds)
+            .and_then(|track| track.duration_of(&self.uri))
             .or(self.decoded_duration_seconds)
     }
 

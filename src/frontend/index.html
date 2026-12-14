@@ -84,7 +84,7 @@
             </label>
             <label class="field">
               <span>Output device</span>
-              <select id="output-device" name="output_device" required></select>
+              <select id="output-device" name="output_device"></select>
               <small>Choose System default to let the operating system select a device.</small>
             </label>
           </div>
@@ -98,16 +98,6 @@
             <small id="dop-help">Turn on only if your DAC supports DoP (DSD over PCM)
 
             </small>
-          </fieldset>
-          <fieldset class="switch-field" aria-describedby="exclusive-help">
-            <legend>Exclusive mode</legend>
-            <div class="switch">
-              <label><input type="radio" name="exclusive" value="off"><span>Off</span></label>
-              <label><input type="radio" name="exclusive" value="on" checked><span>On</span></label>
-            </div>
-            <small id="exclusive-help">While a track plays, only this renderer can use the
-              output device, so no other app's sound is mixed in. Keep on for bit-perfect
-              playback and DoP. ASIO is always exclusive.</small>
           </fieldset>
         </div>
       </section>
@@ -198,7 +188,7 @@
 
     <p class="footer-note">Settings are stored in a file <code>renderer.toml</code> in
       <code>%LOCALAPPDATA%\dlna_music_renderer</code> on Windows, or <code>~/.config/dlna_music_renderer</code> on
-      Linux.
+      macOS and Linux.
     </p>
   </main>
 </body>

@@ -44,6 +44,9 @@ pub enum PlaybackError {
     DeviceNotFound { device: String },
     /// A DSD track, while DoP is turned off in the settings.
     DopDisabled,
+    /// macOS would not give this renderer the device to itself.
+    #[cfg(any(target_os = "macos", test))]
+    ExclusiveUnavailable,
     /// The file could not be opened or is in a format this renderer cannot play.
     UnsupportedFile { reason: String },
     /// The media server could not be reached or refused the request.
@@ -119,6 +122,8 @@ impl fmt::Display for PlaybackError {
             ),
             #[cfg(any(windows, target_os = "linux"))]
             Self::DeviceNotFound { device } => write!(f, "{device} was not found"),
+            #[cfg(any(target_os = "macos", test))]
+            Self::ExclusiveUnavailable => f.write_str("MacOS - exclusive mode not available"),
             Self::DopDisabled => f.write_str(
                 "DSD as DoP not supported: DSD over PCM (DoP) is turned off under Audio output",
             ),
@@ -197,6 +202,16 @@ pub fn classify_refusal(
 #[cfg(test)]
 mod tests {
     use anyhow::Context;
+
+    #[test]
+    fn a_mac_device_held_elsewhere_is_reported_in_plain_words() {
+        let error = anyhow::anyhow!(super::PlaybackError::ExclusiveUnavailable)
+            .context("DAC is held by process 42");
+        assert_eq!(
+            super::describe(&error),
+            "MacOS - exclusive mode not available"
+        );
+    }
 
     #[cfg(windows)]
     use super::classify_refusal;

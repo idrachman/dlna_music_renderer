@@ -39,8 +39,6 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
 pub struct TrackMetadata {
     pub title: Option<String>,
     pub artist: Option<String>,
-    pub album: Option<String>,
-    pub album_art_uri: Option<String>,
     pub resources: Vec<Resource>,
 }
 
@@ -67,6 +65,11 @@ impl TrackMetadata {
             .iter()
             .find(|res| res.uri == uri)
             .or_else(|| self.resources.first())
+    }
+
+    /// The length the metadata gives for `uri`.
+    pub fn duration_of(&self, uri: &str) -> Option<u64> {
+        self.resource_for(uri)?.duration_seconds
     }
 }
 
@@ -160,8 +163,6 @@ pub fn parse(didl: &str) -> Option<TrackMetadata> {
         Title,
         Artist,
         Creator,
-        Album,
-        AlbumArt,
         Res,
     }
 
@@ -183,8 +184,6 @@ pub fn parse(didl: &str) -> Option<TrackMetadata> {
                     "title" => field = Some(Field::Title),
                     "artist" => field = Some(Field::Artist),
                     "creator" => field = Some(Field::Creator),
-                    "album" => field = Some(Field::Album),
-                    "albumArtURI" => field = Some(Field::AlbumArt),
                     "res" => {
                         field = Some(Field::Res);
                         pending_res = Resource::default();
@@ -211,15 +210,16 @@ pub fn parse(didl: &str) -> Option<TrackMetadata> {
             }
             Event::End(end) => {
                 let value = text.trim().to_owned();
+                let present = !value.is_empty();
                 match field.take() {
-                    Some(Field::Title) if meta.title.is_none() => meta.title = Some(value),
-                    // Prefer upnp:artist; keep the first one (often role-less).
-                    Some(Field::Artist) if meta.artist.is_none() => meta.artist = Some(value),
-                    Some(Field::Creator) if creator.is_none() => creator = Some(value),
-                    Some(Field::Album) if meta.album.is_none() => meta.album = Some(value),
-                    Some(Field::AlbumArt) if meta.album_art_uri.is_none() => {
-                        meta.album_art_uri = Some(value)
+                    Some(Field::Title) if present && meta.title.is_none() => {
+                        meta.title = Some(value);
                     }
+                    // Prefer upnp:artist; keep the first one (often role-less).
+                    Some(Field::Artist) if present && meta.artist.is_none() => {
+                        meta.artist = Some(value);
+                    }
+                    Some(Field::Creator) if present && creator.is_none() => creator = Some(value),
                     Some(Field::Res) => {
                         pending_res.uri = value;
                         meta.resources.push(std::mem::take(&mut pending_res));
@@ -282,12 +282,20 @@ mod tests {
 </DIDL-Lite>"#;
 
     #[test]
+    fn empty_artist_and_title_count_as_missing() {
+        let meta = parse(
+            "<DIDL-Lite><item><title></title><artist>  </artist><creator>Someone</creator></item></DIDL-Lite>",
+        )
+        .unwrap();
+        assert_eq!(meta.title, None);
+        assert_eq!(meta.artist.as_deref(), Some("Someone"));
+    }
+
+    #[test]
     fn parses_music_track() {
         let meta = parse(SAMPLE).unwrap();
         assert_eq!(meta.title.as_deref(), Some("Tom & Jerry's Theme"));
         assert_eq!(meta.artist.as_deref(), Some("Band"));
-        assert_eq!(meta.album.as_deref(), Some("Cartoons"));
-        assert_eq!(meta.album_art_uri.as_deref(), Some("http://server/art.jpg"));
         let res = &meta.resources[0];
         assert_eq!(res.uri, "http://server/track.flac?id=1&q=2");
         assert_eq!(res.mime_type(), Some("audio/x-flac"));

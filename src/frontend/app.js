@@ -43,11 +43,12 @@ function setIndicator(id, text, active) {
   item.querySelector(".status-value").textContent = text;
 }
 
-// The saved DoP and exclusive settings; ASIO is always exclusive.
+// The saved DoP setting, and whether the saved device is held exclusively.
 function showSettingsStatus() {
   setIndicator("status-dop", currentConfig.dop ? "On" : "Off", currentConfig.dop);
-  const exclusive = currentConfig.exclusive || currentConfig.backend === "asio";
-  setIndicator("status-exclusive", exclusive ? "On" : "Off", exclusive);
+  const { exclusive, may_convert: mayConvert } = currentConfig;
+  const exclusiveText = mayConvert ? "On, may convert" : "On";
+  setIndicator("status-exclusive", exclusive ? exclusiveText : "Off", exclusive);
 }
 
 function showProtocol(protocol) {
@@ -86,7 +87,9 @@ let deviceRequestId = 0;
 async function loadDevices(selectedDevice) {
   const requestId = ++deviceRequestId;
   const backend = backendSelect.value;
-  deviceSelect.replaceChildren(new Option("System default", ""));
+  // ALSA's default device goes through the system mixer.
+  const systemDefault = backend === "alsa" ? "System default (Shared)" : "System default";
+  deviceSelect.replaceChildren(new Option(systemDefault, ""));
   deviceSelect.disabled = true;
   deviceCount.textContent = "Searching for output devices...";
 
@@ -98,7 +101,8 @@ async function loadDevices(selectedDevice) {
     if (requestId !== deviceRequestId) return;
     for (const device of devices) {
       const suffix = device.is_default ? " (system default)" : "";
-      deviceSelect.add(new Option(`${device.name}${suffix}`, device.name));
+      const access = device.access ? ` (${device.access})` : "";
+      deviceSelect.add(new Option(`${device.name}${suffix}${access}`, device.name));
     }
     if (selectedDevice && !devices.some((device) => device.name === selectedDevice)) {
       deviceSelect.add(new Option(`${selectedDevice} (not currently available)`, selectedDevice));
@@ -129,7 +133,6 @@ async function initialize() {
     nameInput.value = currentConfig.renderer_name;
     portInput.value = currentConfig.renderer_port;
     form.elements.dop.value = currentConfig.dop ? "on" : "off";
-    form.elements.exclusive.value = currentConfig.exclusive ? "on" : "off";
     showSettingsStatus();
     document.querySelector("#default-port").textContent = currentConfig.default_port;
 
@@ -143,7 +146,6 @@ async function initialize() {
       deviceCount.textContent = "No audio backend is available in this build.";
     } else {
       backendSelect.value = currentConfig.backend;
-      updateExclusiveLock();
       await loadDevices(currentConfig.output_device);
     }
   } catch (error) {
@@ -235,17 +237,9 @@ async function refreshQueue() {
   }
 }
 
-// ASIO drivers always own the device, so exclusive mode is fixed on there.
-function updateExclusiveLock() {
-  const asio = backendSelect.value === "asio";
-  if (asio) form.elements.exclusive.value = "on";
-  for (const radio of form.elements.exclusive) radio.disabled = asio;
-}
-
 // Every backend change re-lists the devices. Switching back to the saved
 // backend preselects the saved device again.
 backendSelect.addEventListener("change", () => {
-  updateExclusiveLock();
   const saved = backendSelect.value === currentConfig.backend
     ? currentConfig.output_device
     : undefined;
@@ -266,7 +260,6 @@ async function saveConfig() {
         backend: backendSelect.value,
         output_device: deviceSelect.value || null,
         dop: form.elements.dop.value === "on",
-        exclusive: form.elements.exclusive.value === "on",
       }),
     });
     nameInput.value = currentConfig.renderer_name;

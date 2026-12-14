@@ -376,18 +376,15 @@ impl OpenHomePlaylist {
     }
 
     fn advance(&self, previous: bool) -> Result<(), UpnpError> {
-        let id = {
+        {
             let mut state = self.state();
             let id = if previous {
                 state.previous_id()
             } else {
                 state.next_id()
             };
-            let id = id.ok_or(UpnpError::NO_CONTENTS)?;
-            state.current_id = id;
-            id
-        };
-        let _ = id;
+            state.current_id = id.ok_or(UpnpError::NO_CONTENTS)?;
+        }
         self.start_selected()?;
         self.changed();
         Ok(())

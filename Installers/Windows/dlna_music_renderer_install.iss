@@ -3,7 +3,7 @@
 ; Non-commercial use only
 
 #define MyAppName "DLNA Music Renderer"
-#define MyAppVersion "0.4.6"
+#define MyAppVersion "0.4.7"
 #define MyAppPublisher "IMD Technology Services, LLC."
 #define MyAppURL "https://idrachman.wordpress.com/"
 #define MyAppExeName "dlna_music_renderer.exe"
@@ -45,9 +45,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "D:\Users\ian\Programs\dlna_music_renderer\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 ; A template without a UUID: each installation generates its own on first run.
-Source: "D:\Users\ian\Programs\dlna_music_renderer\Installers\Windows\renderer.template.toml"; DestDir: "{localappdata}\dlna_music_renderer"; DestName: "renderer.toml"; Flags: ignoreversion onlyifdoesntexist; Permissions: users-modify
+Source: "renderer.template.toml"; DestDir: "{localappdata}\dlna_music_renderer"; DestName: "renderer.toml"; Flags: ignoreversion onlyifdoesntexist; Permissions: users-modify
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [Icons]

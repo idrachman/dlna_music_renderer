@@ -1,2 +1,5 @@
 /target
 /renderer.toml
+.DS_Store
+/Installers/Linux/Output/release/
+/Installers/Linux/Output/.rustc_info.json

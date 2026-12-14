@@ -1,6 +1,6 @@
 # DLNA Music Renderer
 
-A bit-perfect, gapless UPnP/DLNA audio renderer for Windows and Linux, written in Rust. A purist "audiophile" renderer without a volume control. 
+A bit-perfect, gapless UPnP/DLNA audio renderer for Windows, macOS and Linux, written in Rust. A purist "audiophile" renderer without a volume control. 
 
 The renderer turns a computer connected to a DAC or sound card into a network music player. It shows up on your home network as a *media renderer*, so a DLNA control point app such as BubbleUPnP, JPlay or DLNA Music Controller can send music from a media server (MinimServer, Asset UPnP, Plex and others) to it. The renderer fetches each track over HTTP, decodes it and plays it on the chosen audio device.
 
@@ -8,7 +8,7 @@ Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered
 
 ## Features
 
-- **Bit-perfect output** through WASAPI exclusive mode or ASIO on Windows, and ALSA `hw:` devices on Linux.
+- **Bit-perfect output** through WASAPI exclusive mode or ASIO on Windows, CoreAudio exclusive ("hog") mode on macOS, and ALSA `hw:` devices on Linux.
 - **Gapless playback** via `SetNextAVTransportURI`. The next track is opened about 30 s before the current one ends. If the two tracks have the same format, the device keeps running and the next track starts with no gap.
 - **Formats:** FLAC, ALAC, WAV, AIFF, PCM, MP3, AAC-LC (MP4), Ogg Vorbis, and DSD (DSF and DFF, DSD64 to DSD512) as DoP. Mono and stereo only; files with more than two channels are rejected. DST-compressed DFF is not supported.
 - **Browser-based settings page** with a live *Now playing* panel showing the artist, title, duration and format, and why a track could not be played. Under it, the play queue is listed when an OpenHome control point provides it. http://localhost:49494 (default port)
@@ -22,12 +22,17 @@ On startup the renderer prints its name and the address of the settings page on 
 
 To list the output devices and the formats each can play bit-perfect:
 
+```sh
+dlna_music_renderer --list-devices
+```
+
 ### Building The Application (Github has the source)
 
 | Build | Command | Needs |
 |---|---|---|
 | Windows (WASAPI + ASIO, default) | `cargo build --release` | LLVM (`LIBCLANG_PATH`) and the Steinberg ASIO SDK (`CPAL_ASIO_DIR`). See cpal's documentation. |
 | Windows, WASAPI only | `cargo build --release --no-default-features` | — |
+| macOS (CoreAudio) | `cargo build --release` | Xcode Command Line Tools (`xcode-select --install`) |
 | Linux (ALSA) | `cargo build --release` | ALSA development headers (`libasound2-dev` or equivalent) |
 
 The Windows installer is built with Inno Setup from [Installers/Windows/dlna_music_renderer_install.iss](Installers/Windows/dlna_music_renderer_install.iss).
@@ -57,7 +62,7 @@ Allow both through the firewall, or control points won't find the renderer.
                                     │ commands ▲ progress reports
                                     ▼          │
                           audio/player.rs (player thread)
-   Media server ──HTTP──▶ source ─▶ decoder ─▶ output ─▶ WASAPI / ASIO / ALSA ─▶ DAC
+   Media server ──HTTP──▶ source ─▶ decoder ─▶ output ─▶ WASAPI / ASIO / CoreAudio / ALSA ─▶ DAC
 ```
 
 ### Server side (Rust)
@@ -67,9 +72,9 @@ Allow both through the firewall, or control points won't find the renderer.
 | Startup | [src/main.rs](src/main.rs) | Loads `renderer.toml` and starts the player thread, SSDP and the HTTP server. Also handles shutdown and restarts requested from the settings page. |
 | Discovery | [src/ssdp.rs](src/ssdp.rs), [src/net.rs](src/net.rs) | Announces the renderer on the network (`ssdp:alive`/`byebye`) and answers control points' `M-SEARCH` requests. |
 | UPnP services | [src/upnp/](src/upnp/) | Device description XML, SOAP request handling, and the DLNA MediaRenderer and OpenHome Product/Playlist services. **AVTransport** handles what to play and play/pause/stop/seek/next-track. **ConnectionManager** advertises the formats the renderer accepts. **RenderingControl** is minimal, with no volume, which keeps output bit-perfect. GENA eventing pushes DLNA `LastChange` and OpenHome playlist property updates to subscribers. |
-| Track metadata | [src/didl.rs](src/didl.rs), [src/xml.rs](src/xml.rs) | Parses the DIDL-Lite metadata the control point sends (title, artist, album, duration, MIME type) and checks that the format is supported. |
+| Track metadata | [src/didl.rs](src/didl.rs), [src/xml.rs](src/xml.rs) | Parses the DIDL-Lite metadata the control point sends (title, artist, duration, MIME type) and checks that the format is supported. |
 | Transport state | [src/renderer.rs](src/renderer.rs) | The single source of truth for what's loaded, what's queued next, the play state and the position. Every change is broadcast through a `watch` channel, so eventing, SSDP and the settings page all stay in sync. |
-| Audio engine | [src/audio/](src/audio/) | `source.rs` streams the track over HTTP with 8 MB of read-ahead and supports seeking by byte range. `decoder.rs` decodes with Symphonia into MSB-aligned `i32` samples, and hands DSF and DFF files to `dsd_decoder.rs`, which packs them as DoP. `failure.rs` turns playback failures into the messages shown on the settings page. `player.rs` runs the playback thread and handles the gapless switch to the next track. `output.rs` defines the interface shared by the platform backends in `windows/` (WASAPI, ASIO) and `linux/` (ALSA). |
+| Audio engine | [src/audio/](src/audio/) | `source.rs` streams the track over HTTP with 8 MB of read-ahead and supports seeking by byte range. `decoder.rs` decodes with Symphonia into MSB-aligned `i32` samples, and hands DSF and DFF files to `dsd_decoder.rs`, which packs them as DoP. `failure.rs` turns playback failures into the messages shown on the settings page. `player.rs` runs the playback thread and handles the gapless switch to the next track. `output.rs` defines the interface shared by the platform backends in `windows/` (WASAPI, ASIO), `macos/` (CoreAudio) and `linux/` (ALSA). |
 | Settings | [src/config.rs](src/config.rs) | Reads and writes `renderer.toml` (see below). |
 
 ### Browser side
@@ -92,7 +97,7 @@ All settings live in one TOML file. The renderer creates it with defaults on fir
 **Location**
 
 - Windows: `%LOCALAPPDATA%\dlna_music_renderer\renderer.toml`
-- Linux: `$XDG_CONFIG_HOME/dlna_music_renderer/renderer.toml`, or `~/.config/dlna_music_renderer/renderer.toml` if that variable is unset
+- macOS and Linux: `$XDG_CONFIG_HOME/dlna_music_renderer/renderer.toml`, or `~/.config/dlna_music_renderer/renderer.toml` if that variable is unset
 - Set the environment variable `DLNA_RENDERER_TOML_CONFIG_FILE_PATH` to the full path of a different file to use that instead.
 
 **Example**
@@ -114,10 +119,9 @@ output_device = "Speakers (HIFI USB AUDIO)"
 | `uuid` | The renderer's permanent identity. Control points use it to recognise the renderer across restarts, so **every renderer on a network needs its own**. Don't write one yourself or copy one between machines. If the line is missing, the renderer generates a UUID on the next start and saves it to the file. This is how a new installation gets its own: the installer ships [a template](Installers/Windows/renderer.template.toml) with no `uuid`. If an invalid value is found, a new UUID replaces it. To give a renderer a new identity, delete the line and restart. |
 | `http_port` | TCP port for UPnP and the settings page (default `49494`). Takes effect after a restart. |
 | `advertise_ip` | Optional. The address to announce on the network. Unset means it's detected automatically; set it on machines with several network adapters. |
-| `[audio] backend` | `wasapi` or `asio` on Windows, `alsa` on Linux. |
-| `[audio] output_device` | The exact device name as printed by `--list-devices`, for example a WASAPI device name, an ASIO driver name, or an ALSA name such as `hw:CARD=DAC,DEV=0`. Leave it out to use the system default device. On Linux, use a `hw:` device for bit-perfect output. |
+| `[audio] backend` | `wasapi` or `asio` on Windows, `coreaudio` on macOS, `alsa` on Linux. |
+| `[audio] output_device` | The exact device name as printed by `--list-devices`, for example a WASAPI or CoreAudio device name, an ASIO driver name, or an ALSA name such as `hw:CARD=DAC,DEV=0`. Leave it out to use the system default device. On Linux, use a `hw:` device for bit-perfect output. |
 | `[audio] dop` | `false` (default) refuses DSD tracks and tells the control point "DSD as DoP not supported". `true` sends them as DoP; Settings page, under Audio output. |
-| `[audio] exclusive` | `true` (default): while a track plays, only the renderer can use the output device, so no other app's sound is mixed in. On macOS this takes the device in hog mode. ASIO is always exclusive. Not yet applied by WASAPI (always exclusive) or ALSA. Settings page, under Audio output. |
 
 ## Considered but not built: DSD-to-PCM conversion
 
@@ -131,6 +135,7 @@ If it were added, it would likely work like this:
 
 ## Limitations
 
+- The output device is always used exclusively; there is no shared mode. On Linux this needs a `hw:` or `plughw:` device, and only `hw:` is bit-perfect: `plughw:` may change the sample format. The settings page labels each Linux device **Exclusive**, **Exclusive, may convert** or **Shared**, going by its name.
 - No volume control. Use the DAC's or amplifier's own volume.
 - A change of sample rate or bit depth between tracks needs the device reopened, which leaves a short gap. Tracks of the same format play with no gap.
 - Mono and stereo only.

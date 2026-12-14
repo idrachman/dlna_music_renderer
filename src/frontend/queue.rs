@@ -60,15 +60,12 @@ pub fn queue_response(
             .iter()
             .filter_map(|id| by_id.get(id))
             .map(|entry| {
-                let non_empty = |text: Option<String>| text.filter(|text| !text.is_empty());
                 let metadata = didl::parse(&entry.metadata).unwrap_or_default();
-                let duration_seconds = metadata
-                    .resource_for(&entry.uri)
-                    .and_then(|res| res.duration_seconds);
+                let duration_seconds = metadata.duration_of(&entry.uri);
                 QueueTrack {
                     id: entry.id,
-                    artist: non_empty(metadata.artist),
-                    title: non_empty(metadata.title),
+                    artist: metadata.artist,
+                    title: metadata.title,
                     duration_seconds,
                     current: entry.id == queue.current_id,
                 }

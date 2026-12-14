@@ -82,6 +82,20 @@ impl Default for AudioBackend {
 }
 
 impl AudioBackend {
+    /// How this backend holds `device` (`None` is the system default). There
+    /// is no setting: WASAPI, ASIO and CoreAudio are always exclusive, and
+    /// ALSA goes by the device name.
+    pub fn device_access(self, device: Option<&str>) -> DeviceAccess {
+        match self {
+            Self::Wasapi | Self::Asio | Self::CoreAudio => DeviceAccess::Exclusive,
+            Self::Alsa => match device {
+                Some(name) if name.starts_with("hw:") => DeviceAccess::Exclusive,
+                Some(name) if name.starts_with("plughw:") => DeviceAccess::ExclusiveMayConvert,
+                _ => DeviceAccess::Shared,
+            },
+        }
+    }
+
     /// The value written in `renderer.toml`.
     pub fn config_name(self) -> &'static str {
         match self {
@@ -93,8 +107,28 @@ impl AudioBackend {
     }
 }
 
+/// How a backend holds an output device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceAccess {
+    Exclusive,
+    /// ALSA's `plughw:`: the card is held, but ALSA may change the sample
+    /// format on the way to it.
+    ExclusiveMayConvert,
+    Shared,
+}
+
+impl DeviceAccess {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Exclusive => "Exclusive",
+            Self::ExclusiveMayConvert => "Exclusive, may convert",
+            Self::Shared => "Shared",
+        }
+    }
+}
+
 /// `[audio]` section of `renderer.toml`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
     pub backend: AudioBackend,
@@ -105,11 +139,6 @@ pub struct AudioConfig {
     /// Send DSD tracks as DoP (DSD over PCM). Off by default: turn on only
     /// for a DAC with DoP support
     pub dop: bool,
-    /// Hold the output device exclusively while playing, so no other app's
-    /// audio is mixed in. On by default. ASIO is always exclusive. Not yet
-    /// applied by the ALSA and WASAPI backends, which already open the
-    /// device exclusively (WASAPI always; ALSA for `hw:` devices).
-    pub exclusive: bool,
 }
 
 impl AudioConfig {
@@ -122,23 +151,17 @@ impl AudioConfig {
         }
     }
 
-    /// The exclusive-mode setting as one line for the terminal.
-    pub fn exclusive_status(&self) -> &'static str {
-        if self.exclusive || self.backend == AudioBackend::Asio {
-            "Exclusive mode: On"
-        } else {
-            "Exclusive mode: Off"
-        }
+    /// How the saved output device is held.
+    pub fn access(&self) -> DeviceAccess {
+        self.backend.device_access(self.output_device.as_deref())
     }
-}
 
-impl Default for AudioConfig {
-    fn default() -> Self {
-        Self {
-            backend: AudioBackend::default(),
-            output_device: None,
-            dop: false,
-            exclusive: true,
+    /// Exclusive mode as one line for the terminal.
+    pub fn exclusive_status(&self) -> &'static str {
+        match self.access() {
+            DeviceAccess::Exclusive => "Exclusive mode: On",
+            DeviceAccess::ExclusiveMayConvert => "Exclusive mode: On, may convert",
+            DeviceAccess::Shared => "Exclusive mode: Off",
         }
     }
 }
@@ -253,7 +276,30 @@ fn user_config_dir() -> anyhow::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::Config;
+    use super::{AudioBackend, Config, DeviceAccess};
+
+    #[test]
+    fn an_old_setting_cannot_turn_exclusive_mode_off() {
+        let config: Config =
+            toml::from_str("[audio]\nbackend = \"coreaudio\"\nexclusive = false\n").unwrap();
+        assert_eq!(config.audio.access(), DeviceAccess::Exclusive);
+    }
+
+    #[test]
+    fn exclusive_is_reported_as_the_backend_actually_behaves() {
+        use AudioBackend::{Alsa, Asio, CoreAudio, Wasapi};
+        use DeviceAccess::{Exclusive, ExclusiveMayConvert, Shared};
+        assert_eq!(CoreAudio.device_access(None), Exclusive);
+        assert_eq!(Wasapi.device_access(None), Exclusive);
+        assert_eq!(Asio.device_access(None), Exclusive);
+        // ALSA is exclusive when it talks to the card directly, and `plughw:`
+        // can change the sample format on the way.
+        assert_eq!(Alsa.device_access(Some("hw:CARD=DAC,DEV=0")), Exclusive);
+        assert_eq!(Alsa.device_access(Some("plughw:0,0")), ExclusiveMayConvert);
+        assert_eq!(Alsa.device_access(Some("default")), Shared);
+        assert_eq!(Alsa.device_access(None), Shared);
+        assert_eq!(ExclusiveMayConvert.label(), "Exclusive, may convert");
+    }
 
     #[test]
     fn missing_fields_fall_back_to_defaults() {
@@ -328,18 +374,6 @@ output_device = \"Some ASIO Driver\"
 
         let on: Config = toml::from_str("[audio]\ndop = true").unwrap();
         assert!(on.audio.dop);
-    }
-
-    /// Exclusive mode keeps other apps' audio out of a bit-perfect stream,
-    /// so a file without the setting gets it on.
-    #[test]
-    fn exclusive_is_on_unless_the_file_turns_it_off() {
-        let missing: Config = toml::from_str("").unwrap();
-        assert!(missing.audio.exclusive);
-        assert!(Config::default().audio.exclusive);
-
-        let off: Config = toml::from_str("[audio]\nexclusive = false").unwrap();
-        assert!(!off.audio.exclusive);
     }
 
     #[cfg(target_os = "macos")]
