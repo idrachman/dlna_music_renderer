@@ -69,6 +69,7 @@ async fn main() -> anyhow::Result<()> {
     )
     .merge(frontend::router(
         Arc::clone(&renderer),
+        openhome_playlist,
         Arc::clone(&shared_config),
         config_path,
         exit_tx,

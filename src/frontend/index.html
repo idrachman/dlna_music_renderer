@@ -142,6 +142,20 @@
             </div>
           </dl>
           <p id="now-playing-error" class="now-playing-error" role="alert" hidden></p>
+          <p class="queue-note">List only available in OH mode</p>
+          <div id="queue-scroll" class="queue-scroll" tabindex="0" role="region" aria-label="Play queue">
+            <table class="queue">
+              <thead>
+                <tr>
+                  <th class="queue-marker"></th>
+                  <th>Artist</th>
+                  <th>Track Title</th>
+                  <th class="queue-duration">Duration</th>
+                </tr>
+              </thead>
+              <tbody id="queue-rows"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 

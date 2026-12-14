@@ -16,7 +16,10 @@ use crate::{
     renderer::{
         ControlProtocol, Renderer, TransportSnapshot, TransportState, validate_friendly_name,
     },
+    upnp::OpenHomePlaylist,
 };
+
+mod queue;
 
 const INDEX_HTML: &str = include_str!("index.html");
 const STYLES_CSS: &str = include_str!("styles.css");
@@ -34,6 +37,10 @@ pub enum ExitRequest {
 #[derive(Clone)]
 struct FrontendState {
     renderer: Arc<Renderer>,
+    playlist: Arc<OpenHomePlaylist>,
+    /// Different on every launch, so a page left open across a restart
+    /// cannot mistake the new queue for the one it has.
+    instance: Arc<str>,
     config: Arc<Mutex<Config>>,
     config_path: PathBuf,
     exit: watch::Sender<Option<ExitRequest>>,
@@ -90,6 +97,11 @@ struct NowPlayingResponse {
     protocol: Option<&'static str>,
 }
 
+#[derive(Deserialize)]
+struct QueueQuery {
+    version: Option<String>,
+}
+
 #[derive(Serialize)]
 struct ApiError {
     error: String,
@@ -99,12 +111,15 @@ type ApiResult<T> = Result<T, (StatusCode, Json<ApiError>)>;
 
 pub fn router(
     renderer: Arc<Renderer>,
+    playlist: Arc<OpenHomePlaylist>,
     config: Arc<Mutex<Config>>,
     config_path: PathBuf,
     exit_tx: watch::Sender<Option<ExitRequest>>,
 ) -> Router {
     let state = FrontendState {
         renderer,
+        playlist,
+        instance: uuid::Uuid::new_v4().to_string().into(),
         config,
         config_path,
         exit: exit_tx,
@@ -119,6 +134,7 @@ pub fn router(
         .route("/api/config", get(get_config).put(update_config))
         .route("/api/devices", get(get_devices))
         .route("/api/now-playing", get(get_now_playing))
+        .route("/api/queue", get(get_queue))
         .route("/api/restart", post(restart))
         .route("/api/shutdown", post(shutdown))
         .with_state(state)
@@ -174,6 +190,18 @@ async fn get_now_playing(State(state): State<FrontendState>) -> Json<NowPlayingR
     Json(now_playing_response(
         &state.renderer.snapshot(),
         state.renderer.controller(),
+    ))
+}
+
+async fn get_queue(
+    State(state): State<FrontendState>,
+    Query(query): Query<QueueQuery>,
+) -> Json<queue::QueueResponse> {
+    Json(queue::queue_response(
+        &state.playlist,
+        state.renderer.controller(),
+        &state.instance,
+        query.version.as_deref(),
     ))
 }
 
@@ -340,17 +368,20 @@ mod tests {
     use tokio::sync::{Mutex, watch};
 
     use super::{FrontendState, NowPlayingResponse, now_playing_response, update_config};
-    use crate::{audio::PlayerHandle, config::Config, renderer::Renderer};
+    use crate::{audio::PlayerHandle, config::Config, renderer::Renderer, upnp::OpenHomePlaylist};
 
     #[tokio::test]
     async fn saving_from_the_web_page_stores_the_dop_switch() {
         let path = std::env::temp_dir().join(format!("renderer-{}.toml", uuid::Uuid::new_v4()));
+        let renderer = Arc::new(Renderer::new(
+            "test".to_owned(),
+            "Test".to_owned(),
+            PlayerHandle::detached(),
+        ));
         let state = FrontendState {
-            renderer: Arc::new(Renderer::new(
-                "test".to_owned(),
-                "Test".to_owned(),
-                PlayerHandle::detached(),
-            )),
+            playlist: OpenHomePlaylist::new(Arc::clone(&renderer)),
+            instance: "test".into(),
+            renderer,
             config: Arc::new(Mutex::new(Config::default())),
             config_path: path.clone(),
             exit: watch::channel(None).0,

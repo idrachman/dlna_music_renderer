@@ -248,6 +248,16 @@ impl OpenHomePlaylist {
         self.state().clone()
     }
 
+    /// Reads the queue under its lock, without copying it.
+    pub fn with_queue<R>(&self, read: impl FnOnce(&PlaylistSnapshot) -> R) -> R {
+        read(&self.state())
+    }
+
+    #[cfg(test)]
+    pub fn replace_state(&self, state: PlaylistSnapshot) {
+        *self.state() = state;
+    }
+
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
         self.revision.subscribe()
     }

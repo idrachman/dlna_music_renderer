@@ -17,6 +17,8 @@ const nowPlayingDuration = document.querySelector("#now-playing-duration");
 const nowPlayingFormat = document.querySelector("#now-playing-format");
 const nowPlayingError = document.querySelector("#now-playing-error");
 const nowPlayingProtocol = document.querySelector("#now-playing-protocol");
+const queueScroll = document.querySelector("#queue-scroll");
+const queueRows = document.querySelector("#queue-rows");
 let currentConfig;
 
 const NOW_PLAYING_INTERVAL_MS = 2000;
@@ -180,6 +182,59 @@ async function refreshNowPlaying() {
   }
 }
 
+// A request that never settles would leave `queueBusy` set for good.
+const QUEUE_TIMEOUT_MS = 10000;
+let queueVersion = "";
+let queueCurrentId;
+let queueBusy = false;
+
+function queueRow(track) {
+  const row = document.createElement("tr");
+  row.classList.toggle("current", track.current);
+  if (track.current) row.setAttribute("aria-current", "true");
+  const cells = [
+    ["queue-marker", track.current ? "\u25B6" : ""],
+    ["", track.artist || "Unknown artist"],
+    ["", track.title || "Unknown title"],
+    ["queue-duration", track.duration_seconds == null ? "—" : formatDuration(track.duration_seconds)],
+  ];
+  for (const [className, text] of cells) {
+    const cell = row.insertCell();
+    cell.className = className;
+    cell.textContent = text;
+  }
+  return row;
+}
+
+// The page asks every time, but the tracks only come when they have changed,
+// so the table (and where it is scrolled to) is otherwise left alone.
+async function refreshQueue() {
+  if (document.hidden || queueBusy) return;
+  queueBusy = true;
+  try {
+    const queue = await requestJson(
+      `/api/queue?version=${encodeURIComponent(queueVersion)}`,
+      { cache: "no-store", signal: AbortSignal.timeout(QUEUE_TIMEOUT_MS) },
+    );
+    if (!queue.tracks) return;
+    queueVersion = queue.version;
+    queueRows.replaceChildren(...queue.tracks.map(queueRow));
+
+    const current = queue.tracks.find((track) => track.current);
+    if (current && current.id !== queueCurrentId) {
+      const row = queueRows.querySelector("tr.current");
+      const header = queueScroll.querySelector("thead").offsetHeight;
+      queueScroll.scrollTop += row.getBoundingClientRect().top
+        - queueScroll.getBoundingClientRect().top - header;
+    }
+    queueCurrentId = current?.id;
+  } catch {
+    // The renderer may be restarting; the next poll will catch up.
+  } finally {
+    queueBusy = false;
+  }
+}
+
 // ASIO drivers always own the device, so exclusive mode is fixed on there.
 function updateExclusiveLock() {
   const asio = backendSelect.value === "asio";
@@ -299,8 +354,11 @@ shutdownButton.addEventListener("click", async () => {
 
 initialize();
 refreshNowPlaying();
+refreshQueue();
 setInterval(refreshNowPlaying, NOW_PLAYING_INTERVAL_MS);
+setInterval(refreshQueue, NOW_PLAYING_INTERVAL_MS);
 document.addEventListener("visibilitychange", refreshNowPlaying);
+document.addEventListener("visibilitychange", refreshQueue);
 
 function setPanel(toggle, open) {
   const panel = document.getElementById(toggle.getAttribute("aria-controls"));

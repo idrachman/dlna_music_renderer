@@ -22,6 +22,8 @@ use axum::{
 
 pub use eventing::EventHub;
 pub use openhome_playlist::OpenHomePlaylist;
+#[cfg(test)]
+pub use openhome_playlist::{PlaylistSnapshot, PlaylistTrack};
 
 use crate::renderer::Renderer;
 

@@ -427,6 +427,66 @@ select:focus {
   display: none;
 }
 
+.queue-note {
+  margin: 18px 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.queue-scroll {
+  height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fff;
+}
+
+.queue {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: left;
+}
+
+.queue th,
+.queue td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.queue th {
+  position: sticky;
+  top: 0;
+  background: #eef4f0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.queue th:nth-child(2) {
+  width: 32%;
+}
+
+.queue .queue-marker {
+  width: 28px;
+  padding-right: 0;
+}
+
+.queue .queue-duration {
+  width: 76px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.queue tr.current td {
+  color: var(--green);
+  font-weight: 700;
+}
+
 .format-list {
   display: flex;
   flex-wrap: wrap;

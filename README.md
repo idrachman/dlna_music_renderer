@@ -11,7 +11,7 @@ Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered
 - **Bit-perfect output** through WASAPI exclusive mode or ASIO on Windows, and ALSA `hw:` devices on Linux.
 - **Gapless playback** via `SetNextAVTransportURI`. The next track is opened about 30 s before the current one ends. If the two tracks have the same format, the device keeps running and the next track starts with no gap.
 - **Formats:** FLAC, ALAC, WAV, AIFF, PCM, MP3, AAC-LC (MP4), Ogg Vorbis, and DSD (DSF and DFF, DSD64 to DSD512) as DoP. Mono and stereo only; files with more than two channels are rejected. DST-compressed DFF is not supported.
-- **Browser-based settings page** with a live *Now playing* panel showing the artist, title, duration and format, and why a track could not be played. http://localhost:49494 (default port)
+- **Browser-based settings page** with a live *Now playing* panel showing the artist, title, duration and format, and why a track could not be played. Under it, the play queue is listed when an OpenHome control point provides it. http://localhost:49494 (default port)
 - **Automatic discovery** on the network via SSDP. Renaming the renderer takes effect immediately.
 - **OpenHome Product and Playlist services.** An OpenHome control point can manage a renderer-owned queue, including insertion, deletion, track selection, repeat, and shuffle. DLNA services remain available for control points that manage their own queue.
 
