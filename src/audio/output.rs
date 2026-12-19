@@ -58,7 +58,7 @@ pub fn available_backends() -> Vec<AudioBackend> {
     backends
 }
 
-/// An open, exclusively held output device.
+/// An open output device, held exclusively except by WASAPI in shared mode.
 ///
 /// Not `Send`: some audio APIs tie device handles to the thread that opened
 /// them, so a stream lives and dies on the player thread.
@@ -116,7 +116,7 @@ fn open_backend(
         AudioBackend::Wasapi => {
             #[cfg(windows)]
             {
-                wasapi::open(device, format)
+                wasapi::open(device, format, config.exclusive)
             }
             #[cfg(not(windows))]
             {

@@ -1,9 +1,17 @@
-//! WASAPI exclusive mode (Windows): the device receives our samples as-is,
+//! WASAPI output (Windows).
+//!
+//! Exclusive mode (the default): the device receives our samples as-is,
 //! bypassing the Windows mixer and its resampler.
+//!
+//! Shared mode (`[audio] exclusive = false`): NOT bit-perfect. The stream
+//! goes through the Windows mixer, which converts it to its own format,
+//! resamples it to the rate set in Sound settings, mixes in other sounds
+//! and applies the volume slider. DSD is refused before it gets here.
 //!
 //! Uses event-driven timing. In exclusive event mode the device asks for one
 //! whole buffer per event, so samples are staged until a full buffer is
-//! ready.
+//! ready. In shared mode, each event frees some of the buffer, and as much
+//! as fits is written straight away.
 
 use anyhow::{Context, anyhow};
 use tracing::{debug, info};
@@ -24,6 +32,8 @@ const DEVICE_IN_USE: u32 = 0x8889_000A;
 /// Many Intel HDA drivers need periods aligned to 128 bytes.
 const PERIOD_ALIGNMENT_BYTES: u32 = 128;
 const EVENT_TIMEOUT_MS: u32 = 2000;
+/// Shared mode buffer: 100 ms, in 100-ns units.
+const SHARED_BUFFER_HNS: i64 = 1_000_000;
 
 /// Layouts WASAPI can express with WAVEFORMATEXTENSIBLE, as
 /// (layout, container bits, valid bits).
@@ -95,7 +105,7 @@ fn probe_exclusive_formats(device: &Device, rates: &[u32]) -> Vec<RateSupport> {
 
 /// Explains a failed `IAudioClient::Initialize`, recognising a device that
 /// another application holds in exclusive mode.
-fn initialise_error(error: WasapiError, device_label: &str) -> anyhow::Error {
+fn initialise_error(error: WasapiError, device_label: &str, shared: bool) -> anyhow::Error {
     let in_use = matches!(&error, WasapiError::Windows(e) if e.code().0 as u32 == DEVICE_IN_USE);
     let error = if in_use {
         anyhow!(PlaybackError::DeviceInUse {
@@ -104,12 +114,15 @@ fn initialise_error(error: WasapiError, device_label: &str) -> anyhow::Error {
     } else {
         anyhow!(error)
     };
-    error.context(format!("opening {device_label} in exclusive mode"))
+    let mode = if shared { "shared" } else { "exclusive" };
+    error.context(format!("opening {device_label} in {mode} mode"))
 }
 
+/// Opens the device for `format`, exclusively unless `exclusive` is false.
 pub fn open(
     device_name: Option<&str>,
     format: StreamFormat,
+    exclusive: bool,
 ) -> anyhow::Result<Box<dyn OutputStream>> {
     // COM must be initialised on every thread that uses WASAPI; repeated
     // calls on the same thread are harmless.
@@ -131,6 +144,10 @@ pub fn open(
     let device_label = device
         .get_friendlyname()
         .unwrap_or_else(|_| "default device".into());
+
+    if !exclusive {
+        return open_shared(device, device_label, format);
+    }
 
     let rate = format.sample_rate as usize;
     let channels = usize::from(format.channels);
@@ -172,7 +189,7 @@ pub fn open(
         &wave_format,
     )?;
     let (endpoint, period) =
-        Endpoint::connect(&device, client, &wave_format, period, &device_label)?;
+        Endpoint::connect(&device, client, &wave_format, period, &device_label, false)?;
     let buffer_frames = endpoint.client.get_buffer_size()? as usize;
     let description = format!(
         "WASAPI exclusive: {device_label}, {format}, sent as {layout}, {buffer_frames}-frame buffer"
@@ -185,6 +202,7 @@ pub fn open(
         device_label,
         wave_format,
         period,
+        shared: false,
         layout,
         channels,
         buffer_frames,
@@ -195,8 +213,70 @@ pub fn open(
     }))
 }
 
-/// An initialised exclusive-mode client and the services playback uses.
-/// Dropping it releases the device.
+/// Shared mode: the track's own format is handed to Windows, which converts
+/// and resamples it to the mixer's format (`AUTOCONVERTPCM`).
+fn open_shared(
+    device: Device,
+    device_label: String,
+    format: StreamFormat,
+) -> anyhow::Result<Box<dyn OutputStream>> {
+    let channels = usize::from(format.channels);
+    let &(layout, store_bits, valid_bits) = DeviceSample::PREFERENCE
+        .iter()
+        .filter_map(|&wanted| LAYOUTS.iter().find(|(layout, ..)| *layout == wanted))
+        .find(|(layout, ..)| layout.is_lossless_for(format.bits_per_sample))
+        .ok_or_else(|| anyhow!("no WASAPI sample layout holds {format}"))?;
+    let wave_format = WaveFormat::new(
+        store_bits,
+        valid_bits,
+        &SampleType::Int,
+        format.sample_rate as usize,
+        channels,
+        None,
+    );
+    let client = device.get_iaudioclient()?;
+    let mixer_rate = client
+        .get_mixformat()
+        .map(|mix| mix.get_samplespersec())
+        .ok();
+    let (endpoint, period) = Endpoint::connect(
+        &device,
+        client,
+        &wave_format,
+        SHARED_BUFFER_HNS,
+        &device_label,
+        true,
+    )?;
+    let buffer_frames = endpoint.client.get_buffer_size()? as usize;
+    let mixer = match mixer_rate {
+        Some(rate) if rate == format.sample_rate => format!("Windows mixer at {rate} Hz"),
+        Some(rate) => format!("Windows mixer resamples to {rate} Hz"),
+        None => "Windows mixer".to_owned(),
+    };
+    let description = format!(
+        "WASAPI shared (not bit-perfect): {device_label}, {format}, sent as {layout}, {mixer}"
+    );
+    info!("{description}");
+
+    Ok(Box::new(WasapiStream {
+        endpoint: Some(endpoint),
+        device,
+        device_label,
+        wave_format,
+        period,
+        shared: true,
+        layout,
+        channels,
+        buffer_frames,
+        staged: Vec::new(),
+        bytes: Vec::new(),
+        started: false,
+        description,
+    }))
+}
+
+/// An initialised client and the services playback uses. Dropping it
+/// releases the device.
 struct Endpoint {
     client: AudioClient,
     render: AudioRenderClient,
@@ -204,21 +284,28 @@ struct Endpoint {
 }
 
 impl Endpoint {
-    /// Initialises `client` in exclusive event mode. Returns the endpoint and
-    /// the period actually used, which the driver may have realigned.
+    /// Initialises `client` in exclusive event mode, or shared event mode
+    /// when `shared`. Returns the endpoint and the period actually used,
+    /// which the driver may have realigned. In shared mode `period` is the
+    /// buffer duration.
     fn connect(
         device: &Device,
         mut client: AudioClient,
         wave_format: &WaveFormat,
         period: i64,
         device_label: &str,
+        shared: bool,
     ) -> anyhow::Result<(Self, i64)> {
         let initialise = |client: &mut AudioClient, period_hns| {
-            client.initialize_client(
-                wave_format,
-                &Direction::Render,
-                &StreamMode::EventsExclusive { period_hns },
-            )
+            let mode = if shared {
+                StreamMode::EventsShared {
+                    autoconvert: true,
+                    buffer_duration_hns: period_hns,
+                }
+            } else {
+                StreamMode::EventsExclusive { period_hns }
+            };
+            client.initialize_client(wave_format, &Direction::Render, &mode)
         };
         let period = match initialise(&mut client, period) {
             Ok(()) => period,
@@ -234,10 +321,10 @@ impl Endpoint {
                 debug!(frames, "WASAPI period not aligned, retrying");
                 client = device.get_iaudioclient()?;
                 initialise(&mut client, aligned)
-                    .map_err(|error| initialise_error(error, device_label))?;
+                    .map_err(|error| initialise_error(error, device_label, shared))?;
                 aligned
             }
-            Err(error) => return Err(initialise_error(error, device_label)),
+            Err(error) => return Err(initialise_error(error, device_label, shared)),
         };
         let event = client.set_get_eventhandle()?;
         let render = client.get_audiorenderclient()?;
@@ -259,11 +346,14 @@ struct WasapiStream {
     device_label: String,
     wave_format: WaveFormat,
     period: i64,
+    /// Shared mode: written as space frees up, not a whole buffer at a time.
+    shared: bool,
     layout: DeviceSample,
     channels: usize,
-    /// The device buffer, which is also the amount requested per event.
+    /// The device buffer, which in exclusive mode is also the amount
+    /// requested per event.
     buffer_frames: usize,
-    /// Samples waiting for a full buffer.
+    /// Exclusive mode: samples waiting for a full buffer. Unused when shared.
     staged: Vec<i32>,
     bytes: Vec<u8>,
     started: bool,
@@ -291,6 +381,7 @@ impl WasapiStream {
             &self.wave_format,
             self.period,
             &self.device_label,
+            self.shared,
         )?;
         let buffer_frames = endpoint.client.get_buffer_size()? as usize;
         if buffer_frames != self.buffer_frames {
@@ -335,6 +426,63 @@ impl WasapiStream {
         }
         Ok(())
     }
+
+    /// Shared mode: writes as many frames as the buffer has room for,
+    /// waiting for the device only when it is full. The stream starts once
+    /// the first buffer is full, or at [`OutputStream::drain`].
+    fn write_shared(&mut self, samples: &[i32]) -> anyhow::Result<usize> {
+        let available = loop {
+            let endpoint = self.endpoint();
+            let available = endpoint.client.get_available_space_in_frames()? as usize;
+            if available > 0 {
+                break available;
+            }
+            if !self.started {
+                endpoint.client.start_stream()?;
+                self.started = true;
+            }
+            self.endpoint()
+                .event
+                .wait_for_event(EVENT_TIMEOUT_MS)
+                .map_err(|_| anyhow!("the audio device stopped requesting data"))?;
+        };
+        let frames = available.min(samples.len() / self.channels);
+        if frames == 0 {
+            return Ok(0);
+        }
+        self.bytes.clear();
+        self.layout
+            .pack(&samples[..frames * self.channels], &mut self.bytes);
+        self.endpoint()
+            .render
+            .write_to_device(frames, &self.bytes, None)?;
+        Ok(frames)
+    }
+
+    /// Shared mode: plays out what is in the buffer, then stops.
+    fn drain_shared(&mut self) -> anyhow::Result<()> {
+        let padding = |stream: &Self| stream.endpoint().client.get_current_padding();
+        if !self.started && padding(self)? > 0 {
+            self.endpoint().client.start_stream()?;
+            self.started = true;
+        }
+        if self.started {
+            while padding(self)? > 0 {
+                if self
+                    .endpoint()
+                    .event
+                    .wait_for_event(EVENT_TIMEOUT_MS)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            self.endpoint().client.stop_stream()?;
+            self.endpoint().client.reset_stream()?;
+            self.started = false;
+        }
+        Ok(())
+    }
 }
 
 impl OutputStream for WasapiStream {
@@ -343,6 +491,9 @@ impl OutputStream for WasapiStream {
     }
 
     fn write(&mut self, samples: &[i32]) -> anyhow::Result<usize> {
+        if self.shared {
+            return self.write_shared(samples);
+        }
         let room = self.buffer_frames - self.staged.len() / self.channels;
         let frames = room.min(samples.len() / self.channels);
         self.staged
@@ -366,6 +517,15 @@ impl OutputStream for WasapiStream {
     }
 
     fn flush(&mut self) -> anyhow::Result<()> {
+        if self.shared {
+            // The buffer may hold samples even before the stream started.
+            if self.started {
+                self.endpoint().client.stop_stream()?;
+                self.started = false;
+            }
+            self.endpoint().client.reset_stream()?;
+            return Ok(());
+        }
         self.staged.clear();
         if self.started {
             self.endpoint().client.stop_stream()?;
@@ -376,6 +536,9 @@ impl OutputStream for WasapiStream {
     }
 
     fn drain(&mut self) -> anyhow::Result<()> {
+        if self.shared {
+            return self.drain_shared();
+        }
         if !self.staged.is_empty() {
             // Pad the last partial buffer with digital silence.
             self.staged.resize(self.buffer_frames * self.channels, 0);
@@ -394,6 +557,10 @@ impl OutputStream for WasapiStream {
     }
 
     fn delay_frames(&self) -> u64 {
+        if self.shared {
+            let padding = self.endpoint().client.get_current_padding().unwrap_or(0);
+            return u64::from(padding);
+        }
         let in_device = if self.started { self.buffer_frames } else { 0 };
         (self.staged.len() / self.channels + in_device) as u64
     }

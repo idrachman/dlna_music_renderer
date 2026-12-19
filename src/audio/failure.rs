@@ -125,7 +125,8 @@ impl fmt::Display for PlaybackError {
             #[cfg(any(target_os = "macos", test))]
             Self::ExclusiveUnavailable => f.write_str("MacOS - exclusive mode not available"),
             Self::DopDisabled => f.write_str(
-                "DSD as DoP not supported: DSD over PCM (DoP) is turned off under Audio output",
+                "DSD as DoP not supported: DSD over PCM (DoP) is turned off under Audio output, \
+                 or WASAPI Exclusive mode is off",
             ),
             Self::UnsupportedFile { reason } => write!(f, "Cannot play this file: {reason}"),
             Self::MediaServer { reason } => write!(f, "Media server problem: {reason}"),

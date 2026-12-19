@@ -47,7 +47,7 @@ async fn main() -> anyhow::Result<()> {
         config.friendly_name.clone(),
         player.clone(),
     );
-    let renderer = Arc::new(renderer.with_dop(config.audio.dop));
+    let renderer = Arc::new(renderer.with_dop(config.audio.dop_enabled()));
     let player_thread = audio::spawn(player_inbox, config.audio.clone(), Arc::clone(&renderer))
         .context("starting the player thread")?;
     tokio::spawn(persist_friendly_name(

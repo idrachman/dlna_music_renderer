@@ -8,7 +8,7 @@ Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered
 
 ## Features
 
-- **Bit-perfect output** through WASAPI exclusive mode or ASIO on Windows, CoreAudio exclusive ("hog") mode on macOS, and ALSA `hw:` devices on Linux.
+- **Bit-perfect output** through WASAPI exclusive mode (the default) or ASIO on Windows, CoreAudio exclusive ("hog") mode on macOS, and ALSA `hw:` devices on Linux.
 - **Gapless playback** via `SetNextAVTransportURI`. The next track is opened about 30 s before the current one ends. If the two tracks have the same format, the device keeps running and the next track starts with no gap.
 - **Formats:** FLAC, ALAC, WAV, AIFF, PCM, MP3, AAC-LC (MP4), Ogg Vorbis, and DSD (DSF and DFF, DSD64 to DSD512) as DoP. Mono and stereo only; files with more than two channels are rejected. DST-compressed DFF is not supported.
 - **Browser-based settings page** with a live *Now playing* panel showing the artist, title, duration and format, and why a track could not be played. Under it, the play queue is listed when an OpenHome control point provides it. http://localhost:49494 (default port)
@@ -121,7 +121,8 @@ output_device = "Speakers (HIFI USB AUDIO)"
 | `advertise_ip` | Optional. The address to announce on the network. Unset means it's detected automatically; set it on machines with several network adapters. |
 | `[audio] backend` | `wasapi` or `asio` on Windows, `coreaudio` on macOS, `alsa` on Linux. |
 | `[audio] output_device` | The exact device name as printed by `--list-devices`, for example a WASAPI or CoreAudio device name, an ASIO driver name, or an ALSA name such as `hw:CARD=DAC,DEV=0`. Leave it out to use the system default device. On Linux, use a `hw:` device for bit-perfect output. |
-| `[audio] dop` | `false` (default) refuses DSD tracks and tells the control point "DSD as DoP not supported". `true` sends them as DoP; Settings page, under Audio output. |
+| `[audio] dop` | `false` (default) refuses DSD tracks and tells the control point "DSD as DoP not supported". `true` sends them as DoP. Requires Exclusive mode with WASAPI. Settings page, under Audio output. |
+| `[audio] exclusive` | WASAPI only. `true` (default): the device is held exclusively and playback is bit-perfect. `false`: plays through the Windows mixer (shared mode), which is **not bit-perfect**: Windows may resample, mixes in other sounds and applies the volume slider. DSD is refused while it is off. ASIO, CoreAudio and ALSA ignore it. Settings page, under Audio output. |
 
 ## Considered but not built: DSD-to-PCM conversion
 
@@ -135,7 +136,7 @@ If it were added, it would likely work like this:
 
 ## Limitations
 
-- The output device is always used exclusively; there is no shared mode. On Linux this needs a `hw:` or `plughw:` device, and only `hw:` is bit-perfect: `plughw:` may change the sample format. The settings page labels each Linux device **Exclusive**, **Exclusive, may convert** or **Shared**, going by its name.
+- ASIO and CoreAudio always use the device exclusively. WASAPI does too, unless Exclusive mode is turned off (not bit-perfect). On Linux, exclusive use needs a `hw:` or `plughw:` device, and only `hw:` is bit-perfect: `plughw:` may change the sample format. The settings page labels each Linux device **Exclusive**, **Exclusive, may convert** or **Shared**, going by its name.
 - No volume control. Use the DAC's or amplifier's own volume.
 - A change of sample rate or bit depth between tracks needs the device reopened, which leaves a short gap. Tracks of the same format play with no gap.
 - Mono and stereo only.

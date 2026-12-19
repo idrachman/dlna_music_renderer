@@ -59,7 +59,8 @@ impl Default for Config {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AudioBackend {
-    /// Windows, exclusive mode (bit-perfect).
+    /// Windows. Exclusive mode (bit-perfect) unless `[audio] exclusive` is
+    /// off, which goes through the Windows mixer.
     Wasapi,
     /// Windows, ASIO driver. Requires building with `--features asio`.
     Asio,
@@ -82,9 +83,10 @@ impl Default for AudioBackend {
 }
 
 impl AudioBackend {
-    /// How this backend holds `device` (`None` is the system default). There
-    /// is no setting: WASAPI, ASIO and CoreAudio are always exclusive, and
-    /// ALSA goes by the device name.
+    /// How this backend holds `device` (`None` is the system default) when
+    /// exclusive mode is asked for. ASIO and CoreAudio are always exclusive,
+    /// and ALSA goes by the device name. WASAPI can be switched to shared
+    /// mode by `[audio] exclusive`; see [`AudioConfig::access`].
     pub fn device_access(self, device: Option<&str>) -> DeviceAccess {
         match self {
             Self::Wasapi | Self::Asio | Self::CoreAudio => DeviceAccess::Exclusive,
@@ -128,7 +130,7 @@ impl DeviceAccess {
 }
 
 /// `[audio]` section of `renderer.toml`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
     pub backend: AudioBackend,
@@ -137,15 +139,46 @@ pub struct AudioConfig {
     /// system default device. Run with `--list-devices` to see the names.
     pub output_device: Option<String>,
     /// Send DSD tracks as DoP (DSD over PCM). Off by default: turn on only
-    /// for a DAC with DoP support
+    /// for a DAC with DoP support. Has no effect while WASAPI is in shared
+    /// mode: see [`AudioConfig::dop_enabled`].
     pub dop: bool,
+    /// WASAPI only: hold the device exclusively (bit-perfect). On by
+    /// default. Off plays through the Windows mixer, which may resample,
+    /// mix in other sounds and apply the volume slider. The other backends
+    /// ignore it.
+    pub exclusive: bool,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            backend: AudioBackend::default(),
+            output_device: None,
+            dop: false,
+            exclusive: true,
+        }
+    }
 }
 
 impl AudioConfig {
+    /// True when WASAPI is set to shared mode, where DoP cannot work: the
+    /// Windows mixer would turn the DoP stream into noise.
+    pub fn is_wasapi_shared(&self) -> bool {
+        self.backend == AudioBackend::Wasapi && !self.exclusive
+    }
+
+    /// Whether DSD tracks are accepted: the DoP switch is on and the device
+    /// is not WASAPI in shared mode.
+    pub fn dop_enabled(&self) -> bool {
+        self.dop && !self.is_wasapi_shared()
+    }
+
     /// The DoP setting as one line for the terminal.
     pub fn dop_status(&self) -> &'static str {
-        if self.dop {
+        if self.dop_enabled() {
             "DSD over PCM (DoP): On"
+        } else if self.dop {
+            "DSD over PCM (DoP): Off (requires Exclusive mode with WASAPI)"
         } else {
             "DSD over PCM (DoP): Off"
         }
@@ -153,6 +186,9 @@ impl AudioConfig {
 
     /// How the saved output device is held.
     pub fn access(&self) -> DeviceAccess {
+        if self.is_wasapi_shared() {
+            return DeviceAccess::Shared;
+        }
         self.backend.device_access(self.output_device.as_deref())
     }
 
@@ -161,7 +197,7 @@ impl AudioConfig {
         match self.access() {
             DeviceAccess::Exclusive => "Exclusive mode: On",
             DeviceAccess::ExclusiveMayConvert => "Exclusive mode: On, may convert",
-            DeviceAccess::Shared => "Exclusive mode: Off",
+            DeviceAccess::Shared => "Exclusive mode: Off (not bit-perfect)",
         }
     }
 }
@@ -279,10 +315,41 @@ mod tests {
     use super::{AudioBackend, Config, DeviceAccess};
 
     #[test]
-    fn an_old_setting_cannot_turn_exclusive_mode_off() {
+    fn only_wasapi_can_turn_exclusive_mode_off() {
+        for backend in ["coreaudio", "asio"] {
+            let config: Config = toml::from_str(&format!(
+                "[audio]\nbackend = \"{backend}\"\nexclusive = false\n"
+            ))
+            .unwrap();
+            assert_eq!(config.audio.access(), DeviceAccess::Exclusive, "{backend}");
+        }
         let config: Config =
-            toml::from_str("[audio]\nbackend = \"coreaudio\"\nexclusive = false\n").unwrap();
-        assert_eq!(config.audio.access(), DeviceAccess::Exclusive);
+            toml::from_str("[audio]\nbackend = \"wasapi\"\nexclusive = false\n").unwrap();
+        assert_eq!(config.audio.access(), DeviceAccess::Shared);
+    }
+
+    #[test]
+    fn exclusive_is_on_unless_the_file_turns_it_off() {
+        let missing: Config = toml::from_str("[audio]\nbackend = \"wasapi\"\n").unwrap();
+        assert!(missing.audio.exclusive);
+        assert!(Config::default().audio.exclusive);
+        assert_eq!(missing.audio.access(), DeviceAccess::Exclusive);
+    }
+
+    // The Windows mixer would turn a DoP stream into noise.
+    #[test]
+    fn dop_needs_exclusive_mode_with_wasapi() {
+        let shared: Config =
+            toml::from_str("[audio]\nbackend = \"wasapi\"\ndop = true\nexclusive = false\n")
+                .unwrap();
+        assert!(!shared.audio.dop_enabled());
+        let exclusive: Config =
+            toml::from_str("[audio]\nbackend = \"wasapi\"\ndop = true\n").unwrap();
+        assert!(exclusive.audio.dop_enabled());
+        // Other backends ignore the exclusive setting.
+        let asio: Config =
+            toml::from_str("[audio]\nbackend = \"asio\"\ndop = true\nexclusive = false\n").unwrap();
+        assert!(asio.audio.dop_enabled());
     }
 
     #[test]

@@ -55,8 +55,14 @@ struct ConfigResponse {
     default_port: u16,
     backend: String,
     output_device: Option<String>,
+    /// The DoP switch as saved.
     dop: bool,
+    /// Whether DSD is actually accepted: off while WASAPI is shared.
+    dop_enabled: bool,
+    /// Whether the saved device is held exclusively, as it will really be.
     exclusive: bool,
+    /// The WASAPI Exclusive mode switch as saved.
+    exclusive_setting: bool,
     /// Exclusive, but the sample format may be changed on the way.
     may_convert: bool,
     available_backends: Vec<String>,
@@ -69,6 +75,13 @@ struct ConfigUpdate {
     backend: AudioBackend,
     output_device: Option<String>,
     dop: bool,
+    /// Only WASAPI can turn it off; the other backends store `true`.
+    #[serde(default = "exclusive_by_default")]
+    exclusive: bool,
+}
+
+fn exclusive_by_default() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -190,7 +203,9 @@ fn config_response(config: &Config) -> ConfigResponse {
         backend: config.audio.backend.config_name().to_owned(),
         output_device: config.audio.output_device.clone(),
         dop: config.audio.dop,
+        dop_enabled: config.audio.dop_enabled(),
         exclusive: config.audio.access() != DeviceAccess::Shared,
+        exclusive_setting: config.audio.exclusive,
         may_convert: config.audio.access() == DeviceAccess::ExclusiveMayConvert,
         available_backends: audio::available_backends()
             .into_iter()
@@ -316,7 +331,10 @@ async fn update_config(
     updated.http_port = update.renderer_port;
     updated.audio.backend = update.backend;
     updated.audio.output_device = update.output_device;
-    updated.audio.dop = update.dop;
+    // ASIO, ALSA and CoreAudio cannot be switched to shared mode.
+    updated.audio.exclusive = update.exclusive || update.backend != AudioBackend::Wasapi;
+    // DoP cannot pass the Windows mixer, so shared WASAPI saves it off.
+    updated.audio.dop = update.dop && !updated.audio.is_wasapi_shared();
     updated.save(&state.config_path).map_err(|error| {
         tracing::error!(%error, "could not save settings from the web interface");
         api_error(
@@ -384,6 +402,51 @@ mod tests {
         renderer::Renderer,
         upnp::OpenHomePlaylist,
     };
+
+    async fn save(update: serde_json::Value) -> (super::ConfigResponse, Config) {
+        let path = std::env::temp_dir().join(format!("renderer-{}.toml", uuid::Uuid::new_v4()));
+        let renderer = Arc::new(Renderer::new(
+            "test".to_owned(),
+            "Test".to_owned(),
+            PlayerHandle::detached(),
+        ));
+        let state = FrontendState {
+            playlist: OpenHomePlaylist::new(Arc::clone(&renderer)),
+            instance: "test".into(),
+            renderer,
+            config: Arc::new(Mutex::new(Config::default())),
+            config_path: path.clone(),
+            exit: watch::channel(None).0,
+        };
+        let response =
+            update_config(State(state), Json(serde_json::from_value(update).unwrap())).await;
+        let saved = Config::load_or_create(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let Ok(Json(response)) = response else {
+            panic!("saving failed");
+        };
+        (response, saved)
+    }
+
+    // Devices are only listed for backends built in, so WASAPI is tested on
+    // Windows only.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn wasapi_shared_mode_is_saved_with_dop_off() {
+        let (response, saved) = save(serde_json::json!({
+            "renderer_name": "Test",
+            "renderer_port": 49494,
+            "backend": "wasapi",
+            "output_device": null,
+            "dop": true,
+            "exclusive": false,
+        }))
+        .await;
+        assert!(!saved.audio.exclusive);
+        assert!(!saved.audio.dop);
+        assert!(!response.exclusive);
+        assert!(!response.dop_enabled);
+    }
 
     #[test]
     fn only_alsa_devices_are_labelled_exclusive_or_shared() {

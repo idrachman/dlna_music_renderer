@@ -65,7 +65,8 @@ mod tests {
         let error = ensure_dop_allowed(dsd, false).unwrap_err();
         assert_eq!(
             failure::describe(&error),
-            "DSD as DoP not supported: DSD over PCM (DoP) is turned off under Audio output"
+            "DSD as DoP not supported: DSD over PCM (DoP) is turned off under Audio output, \
+             or WASAPI Exclusive mode is off"
         );
     }
 
@@ -408,7 +409,7 @@ impl Player {
         };
         let format = decoder.format();
         ensure_supported_channels(format)?;
-        ensure_dop_allowed(format, self.config.dop)?;
+        ensure_dop_allowed(format, self.config.dop_enabled())?;
         let output = output::open(&self.config, format).context("opening the audio device")?;
         let uri = self.track.as_ref().map_or("", |track| track.uri.as_str());
         info!(%uri, output = output.description(), "playing");

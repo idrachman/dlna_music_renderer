@@ -691,3 +691,19 @@ code {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Shown while a setting makes the output not bit-perfect. */
+.settings-warning {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #f0b4ae;
+  border-radius: 9px;
+  background: #fcebe9;
+  color: #a43e35;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-warning[hidden] {
+  display: none;
+}

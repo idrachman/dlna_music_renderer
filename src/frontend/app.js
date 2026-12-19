@@ -19,7 +19,12 @@ const nowPlayingError = document.querySelector("#now-playing-error");
 const nowPlayingProtocol = document.querySelector("#now-playing-protocol");
 const queueScroll = document.querySelector("#queue-scroll");
 const queueRows = document.querySelector("#queue-rows");
+const exclusiveWarning = document.querySelector("#exclusive-warning");
 let currentConfig;
+// The user's own choices, kept while a backend or Exclusive mode overrides
+// the switch, and restored when it no longer does.
+let wasapiExclusive = true;
+let dopChoice = false;
 
 const NOW_PLAYING_INTERVAL_MS = 2000;
 const STATE_LABELS = {
@@ -43,12 +48,37 @@ function setIndicator(id, text, active) {
   item.querySelector(".status-value").textContent = text;
 }
 
-// The saved DoP setting, and whether the saved device is held exclusively.
+// Whether DSD is accepted, and whether the saved device is held exclusively.
 function showSettingsStatus() {
-  setIndicator("status-dop", currentConfig.dop ? "On" : "Off", currentConfig.dop);
+  const { dop, dop_enabled: dopEnabled } = currentConfig;
+  const dopText = dopEnabled ? "On" : dop ? "Off (needs Exclusive)" : "Off";
+  setIndicator("status-dop", dopText, dopEnabled);
   const { exclusive, may_convert: mayConvert } = currentConfig;
   const exclusiveText = mayConvert ? "On, may convert" : "On";
-  setIndicator("status-exclusive", exclusive ? exclusiveText : "Off", exclusive);
+  setIndicator("status-exclusive", exclusive ? exclusiveText : "Off (not bit-perfect)", exclusive);
+}
+
+function setSwitch(name, on, disabled) {
+  form.elements[name].value = on ? "on" : "off";
+  for (const radio of form.elements[name]) radio.disabled = disabled;
+}
+
+// Only WASAPI can share the device. ASIO and CoreAudio are always exclusive,
+// and ALSA goes by the device chosen. DoP cannot pass the Windows mixer, so
+// it is turned off while WASAPI is shared.
+function updateAudioSwitches() {
+  const backend = backendSelect.value;
+  if (backend === "wasapi") {
+    setSwitch("exclusive", wasapiExclusive, false);
+  } else if (backend === "alsa") {
+    const access = deviceSelect.selectedOptions[0]?.dataset.access;
+    setSwitch("exclusive", Boolean(access) && access !== "Shared", true);
+  } else {
+    setSwitch("exclusive", true, true);
+  }
+  const shared = backend === "wasapi" && !wasapiExclusive;
+  exclusiveWarning.hidden = !shared;
+  setSwitch("dop", !shared && dopChoice, shared);
 }
 
 function showProtocol(protocol) {
@@ -89,7 +119,9 @@ async function loadDevices(selectedDevice) {
   const backend = backendSelect.value;
   // ALSA's default device goes through the system mixer.
   const systemDefault = backend === "alsa" ? "System default (Shared)" : "System default";
-  deviceSelect.replaceChildren(new Option(systemDefault, ""));
+  const defaultOption = new Option(systemDefault, "");
+  if (backend === "alsa") defaultOption.dataset.access = "Shared";
+  deviceSelect.replaceChildren(defaultOption);
   deviceSelect.disabled = true;
   deviceCount.textContent = "Searching for output devices...";
 
@@ -102,13 +134,16 @@ async function loadDevices(selectedDevice) {
     for (const device of devices) {
       const suffix = device.is_default ? " (system default)" : "";
       const access = device.access ? ` (${device.access})` : "";
-      deviceSelect.add(new Option(`${device.name}${suffix}${access}`, device.name));
+      const option = new Option(`${device.name}${suffix}${access}`, device.name);
+      if (device.access) option.dataset.access = device.access;
+      deviceSelect.add(option);
     }
     if (selectedDevice && !devices.some((device) => device.name === selectedDevice)) {
       deviceSelect.add(new Option(`${selectedDevice} (not currently available)`, selectedDevice));
     }
     deviceSelect.value = selectedDevice || "";
     deviceSelect.disabled = false;
+    updateAudioSwitches();
     deviceCount.textContent = devices.length === 1
       ? "1 output device found on this computer."
       : `${devices.length} output devices found on this computer.`;
@@ -132,7 +167,8 @@ async function initialize() {
     );
     nameInput.value = currentConfig.renderer_name;
     portInput.value = currentConfig.renderer_port;
-    form.elements.dop.value = currentConfig.dop ? "on" : "off";
+    dopChoice = currentConfig.dop;
+    wasapiExclusive = currentConfig.exclusive_setting;
     showSettingsStatus();
     document.querySelector("#default-port").textContent = currentConfig.default_port;
 
@@ -146,6 +182,7 @@ async function initialize() {
       deviceCount.textContent = "No audio backend is available in this build.";
     } else {
       backendSelect.value = currentConfig.backend;
+      updateAudioSwitches();
       await loadDevices(currentConfig.output_device);
     }
   } catch (error) {
@@ -243,8 +280,24 @@ backendSelect.addEventListener("change", () => {
   const saved = backendSelect.value === currentConfig.backend
     ? currentConfig.output_device
     : undefined;
+  updateAudioSwitches();
   loadDevices(saved);
 });
+
+deviceSelect.addEventListener("change", updateAudioSwitches);
+
+for (const radio of form.elements.exclusive) {
+  radio.addEventListener("change", () => {
+    wasapiExclusive = form.elements.exclusive.value === "on";
+    updateAudioSwitches();
+  });
+}
+
+for (const radio of form.elements.dop) {
+  radio.addEventListener("change", () => {
+    dopChoice = form.elements.dop.value === "on";
+  });
+}
 
 async function saveConfig() {
   if (!form.reportValidity()) return;
@@ -260,6 +313,7 @@ async function saveConfig() {
         backend: backendSelect.value,
         output_device: deviceSelect.value || null,
         dop: form.elements.dop.value === "on",
+        exclusive: form.elements.exclusive.value === "on",
       }),
     });
     nameInput.value = currentConfig.renderer_name;

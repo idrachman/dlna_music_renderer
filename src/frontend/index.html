@@ -89,15 +89,32 @@
             </label>
           </div>
           <p class="device-count" id="device-count" aria-live="polite"></p>
-          <fieldset class="switch-field" aria-describedby="dop-help">
+          <fieldset class="switch-field" id="exclusive-field" aria-describedby="exclusive-help">
+            <legend>Exclusive mode</legend>
+            <div class="switch">
+              <label><input type="radio" name="exclusive" value="off"><span>Off</span></label>
+              <label><input type="radio" name="exclusive" value="on" checked><span>On</span></label>
+            </div>
+            <small id="exclusive-help">Only this renderer uses the device, and audio reaches it bit-perfect.
+              Can be turned off only with WASAPI; ASIO and CoreAudio are always exclusive, and ALSA
+              depends on the device chosen.</small>
+            <p id="exclusive-warning" class="settings-warning" role="note" hidden>
+              Not bit-perfect: with Exclusive mode off, Windows mixes in other sounds, applies the
+              volume slider and may resample to the rate set in Sound settings. DSD over PCM (DoP)
+              is turned off.
+            </p>
+          </fieldset>
+          <fieldset class="switch-field" id="dop-field" aria-describedby="dop-help"
+            title="Requires Exclusive mode enabled when using WASAPI">
             <legend>DSD over PCM (DoP)</legend>
             <div class="switch">
               <label><input type="radio" name="dop" value="off" checked><span>Off</span></label>
               <label><input type="radio" name="dop" value="on"><span>On</span></label>
             </div>
-            <small id="dop-help">Turn on only if your DAC supports DoP (DSD over PCM)
-
-            </small>
+            <small id="dop-help">Turn on only if your DAC supports DoP (DSD over PCM).
+              Requires Exclusive mode enabled when using WASAPI.
+              For bit-perfect playback, and for DoP, keep the Windows volume at 100% and use the
+              DAC's or amplifier's own volume control.</small>
           </fieldset>
         </div>
       </section>
