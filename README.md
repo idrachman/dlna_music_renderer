@@ -1,10 +1,10 @@
 # DLNA Music Renderer
 
-A bit-perfect, gapless UPnP/DLNA audio renderer for Windows, macOS and Linux, written in Rust. A purist "audiophile" renderer without a volume control. 
+A bit-perfect, gapless UPnP/DLNA audio renderer (no volume control) for Windows, macOS and Linux, written in Rust. 
 
-The renderer turns a computer connected to a DAC or sound card into a network music player. It shows up on your home network as a *media renderer*, so a DLNA control point app such as BubbleUPnP, JPlay or DLNA Music Controller can send music from a media server (MinimServer, Asset UPnP, Plex and others) to it. The renderer fetches each track over HTTP, decodes it and plays it on the chosen audio device.
+Renderer turns a computer connected to a DAC or sound card into a network music player. It shows up on your home network as a *media renderer*, so a DLNA control point app such as BubbleUPnP, JPlay or DLNA Music Controller can send music from a media server (MinimServer, Asset UPnP, Plex and others) to it. The renderer fetches each track over HTTP, decodes it and plays it on the chosen audio device.
 
-Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered or volume-scaled. If a device can't play a stream exactly as it is, the renderer reports an error rather than converting the audio without telling you.  Tracks play at the resolution (such as 16bit/44.1K sample rate - CD redbook) streamed to the renderer.  Only the formats shown below are supported. DSD files are sent as DoP (DSD over PCM), which needs a DAC that supports DoP; it is off by default and turned on from the settings page.
+Audio reaches the device and is never resampled, mixed, dithered or volume-scaled. If a device can't play a stream exactly as it is, the renderer doesn't play and reports an error.  Tracks play at the resolution (such as 16bit/44.1K sample rate - CD redbook) streamed to the renderer.  Only the formats shown on the settings page (See below about localhost:49494) are supported based on the Output Device chosen. DSD files are only sent as DoP (DSD over PCM), which needs a DAC that supports DoP and can be activated on the settings page.
 
 ## Features
 
@@ -17,16 +17,9 @@ Audio reaches the device **bit-perfect**: it is never resampled, mixed, dithered
 
 ## Quick start
 
+On startup the renderer a console window/terminal is opened with its name and the address of the settings page, and a settings page is able to be accessed on your web browser: default <http://localhost:49494>. It then appears as a control point app under that name.  For every request it will show the source and status.
 
-On startup the renderer prints its name and the address of the settings page on your console (command line), by default <http://localhost:49494>. It then appears in your control point app under that name. For every request it will show the source and status.
-
-To list the output devices and the formats each can play bit-perfect:
-
-```sh
-dlna_music_renderer --list-devices
-```
-
-### Building The Application (Github has the source)
+### Building The Application
 
 | Build | Command | Needs |
 |---|---|---|
@@ -128,20 +121,13 @@ output_device = "Speakers (HIFI USB AUDIO)"
 
 Converting DSD to PCM would let devices without DoP support, such as onboard sound cards, play DSD files. It has **intentionally not been built, because the result is not bit-perfect**. On those devices, leave DoP off and DSD tracks are refused with an error.
 
-If it were added, it would likely work like this:
-
-- A converter inside the renderer that low-pass filters the DSD stream, downsamples it and dithers it to 24-bit PCM.
-- An opt-in setting, with *Now playing* showing that the track is being converted.
-- A choice of output rate (88.2, 176.4 or 352.8 kHz) and gain (0 or +6 dB).
 
 ## Limitations
 
 - ASIO and CoreAudio always use the device exclusively. WASAPI does too, unless Exclusive mode is turned off (not bit-perfect). On Linux, exclusive use needs a `hw:` or `plughw:` device, and only `hw:` is bit-perfect: `plughw:` may change the sample format. The settings page labels each Linux device **Exclusive**, **Exclusive, may convert** or **Shared**, going by its name.
 - No volume control. Use the DAC's or amplifier's own volume.
 - A change of sample rate or bit depth between tracks needs the device reopened, which leaves a short gap. Tracks of the same format play with no gap.
-- Mono and stereo only.
 - The OpenHome playlist is held in memory and is cleared when the renderer restarts.
-- OpenHome Time, Info, Volume, and Radio services are not implemented.
 
 ---
 
