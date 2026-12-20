@@ -9,6 +9,7 @@ const saveButton = document.querySelector("#save-button");
 const restartButton = document.querySelector("#restart-button");
 const shutdownButton = document.querySelector("#shutdown-button");
 const shutdownWrapper = document.querySelector("#shutdown-wrapper");
+const settingsLocation = document.querySelector("#settings-location");
 const versionLabel = document.querySelector("#app-version");
 const supportedFormats = document.querySelector("#supported-formats");
 const nowPlayingState = document.querySelector("#now-playing-state");
@@ -172,6 +173,7 @@ async function initialize() {
     wasapiExclusive = currentConfig.exclusive_setting;
     showSettingsStatus();
     showServiceShutdown(currentConfig.service_stop_command);
+    showSettingsLocation(currentConfig.config_path);
     document.querySelector("#default-port").textContent = currentConfig.default_port;
 
     backendSelect.replaceChildren(
@@ -381,6 +383,15 @@ restartButton.addEventListener("click", async () => {
   saveButton.disabled = false;
   restartButton.disabled = false;
 });
+
+// The settings file this renderer really uses: it differs between Windows,
+// macOS, a Linux package install and a renderer run by hand.
+function showSettingsLocation(path) {
+  if (!path) return;
+  const file = document.createElement("code");
+  file.textContent = path;
+  settingsLocation.replaceChildren("Settings are stored in ", file, ".");
+}
 
 // Running as a systemd service (Linux), Shutdown would only have the
 // service start the renderer again, so the button is off and its hover text

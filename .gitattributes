@@ -7,3 +7,5 @@ Installers/Linux/*.service text eol=lf
 Installers/Linux/*.sysusers text eol=lf
 Installers/Linux/*.xml text eol=lf
 Installers/Linux/debian/* text eol=lf
+# Installed with the Linux packages.
+LICENSE text eol=lf

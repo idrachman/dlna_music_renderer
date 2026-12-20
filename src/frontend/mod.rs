@@ -1,4 +1,7 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use axum::{
     Json, Router,
@@ -70,6 +73,9 @@ struct ConfigResponse {
     /// Exclusive, but the sample format may be changed on the way.
     may_convert: bool,
     available_backends: Vec<String>,
+    /// The settings file actually in use, e.g.
+    /// `/etc/dlna_music_renderer/renderer.toml` for the Linux service.
+    config_path: String,
     /// How to stop the renderer when it runs as a systemd service, in which
     /// case the Shutdown button is turned off. `null` otherwise.
     service_stop_command: Option<String>,
@@ -196,10 +202,18 @@ async fn upnp_logo() -> ([(&'static str, &'static str); 1], &'static [u8]) {
 
 async fn get_config(State(state): State<FrontendState>) -> Json<ConfigResponse> {
     let config = state.config.lock().await;
-    Json(config_response(&config, state.service.as_deref()))
+    Json(config_response(
+        &config,
+        &state.config_path,
+        state.service.as_deref(),
+    ))
 }
 
-fn config_response(config: &Config, service: Option<&SystemdService>) -> ConfigResponse {
+fn config_response(
+    config: &Config,
+    config_path: &Path,
+    service: Option<&SystemdService>,
+) -> ConfigResponse {
     ConfigResponse {
         version: env!("CARGO_PKG_VERSION"),
         supported_formats: audio::SUPPORTED_FORMATS
@@ -220,6 +234,7 @@ fn config_response(config: &Config, service: Option<&SystemdService>) -> ConfigR
             .into_iter()
             .map(|backend| backend.config_name().to_owned())
             .collect(),
+        config_path: config_path.display().to_string(),
         service_stop_command: service.map(SystemdService::stop_command),
     }
 }
@@ -369,7 +384,11 @@ async fn update_config(
         .set_friendly_name(&renderer_name)
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
 
-    Ok(Json(config_response(&config, state.service.as_deref())))
+    Ok(Json(config_response(
+        &config,
+        &state.config_path,
+        state.service.as_deref(),
+    )))
 }
 
 async fn devices_for_backend(backend: AudioBackend) -> ApiResult<Vec<DeviceInfo>> {
@@ -532,6 +551,7 @@ mod tests {
         };
         assert!(response.dop);
         assert!(saved.audio.dop);
+        assert_eq!(response.config_path, path.display().to_string());
     }
 
     fn shutdown_state(service: Option<SystemdService>) -> FrontendState {

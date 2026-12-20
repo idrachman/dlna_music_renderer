@@ -8,7 +8,8 @@ if [ "$1" -eq 0 ]; then
     # The dlna-renderer account is kept, as for other system accounts.
     rm -rf /etc/dlna_music_renderer
     # Folders the package's files were in, which RPM does not track here.
-    rmdir /usr/share/dlna-music-renderer /usr/share/doc/dlna-music-renderer 2>/dev/null || :
+    rmdir /usr/share/dlna-music-renderer /usr/share/doc/dlna-music-renderer \
+        /usr/share/licenses/dlna-music-renderer 2>/dev/null || :
 else
     systemctl try-restart dlna-music-renderer.service >/dev/null 2>&1 || :
 fi

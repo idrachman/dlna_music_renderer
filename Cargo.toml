@@ -4,6 +4,8 @@ version = "0.5.2"
 edition = "2024"
 description = "Bit-perfect, gapless UPnP/DLNA audio renderer"
 repository = "https://github.com/idrachman/dlna_music_renderer"
+# Read by both cargo-deb and cargo-generate-rpm.
+license = "LicenseRef-Proprietary"
 
 [package.metadata]
 copyright = "Copyright 2026 IMD Technology Services, LLC"
@@ -12,8 +14,10 @@ copyright = "Copyright 2026 IMD Technology Services, LLC"
 # Debian/Ubuntu/Raspberry Pi OS (.deb), built by cargo-deb.
 [package.metadata.deb]
 name = "dlna-music-renderer"
-maintainer = "IMD Technology Services, LLC"
+maintainer = "IMD Technology Services, LLC <idrachman@icloud.com>"
 copyright = "2026, IMD Technology Services, LLC"
+# The terms, written into /usr/share/doc/dlna-music-renderer/copyright.
+license-file = ["LICENSE", "0"]
 extended-description = """\
 A bit-perfect, gapless UPnP/DLNA audio renderer with a web settings page. \
 Runs as the system service dlna-music-renderer under its own account, \
@@ -62,7 +66,6 @@ assets = [
 [package.metadata.generate-rpm]
 name = "dlna-music-renderer"
 release = "1"
-license = "Proprietary"
 summary = "Bit-perfect, gapless UPnP/DLNA audio renderer"
 post_install_script = "Installers/Linux/rpm/post_install.sh"
 pre_uninstall_script = "Installers/Linux/rpm/pre_uninstall.sh"
@@ -75,6 +78,8 @@ assets = [
     { source = "Installers/Linux/configure.sh", dest = "/usr/share/dlna-music-renderer/configure.sh", mode = "644" },
     { source = "Installers/Linux/renderer.toml", dest = "/usr/share/dlna-music-renderer/renderer.toml", mode = "644" },
     { source = "Installers/Linux/readme.txt", dest = "/usr/share/doc/dlna-music-renderer/README", mode = "644", doc = true },
+    # Not marked doc, so it is installed even where docs are skipped (tsflags=nodocs).
+    { source = "LICENSE", dest = "/usr/share/licenses/dlna-music-renderer/LICENSE", mode = "644" },
 ]
 
 # Declared by hand, as for the .deb: the automatic list asks for glibc 2.39
