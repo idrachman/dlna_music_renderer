@@ -194,9 +194,12 @@
             <button id="restart-button" class="secondary-button" type="button">
               <span>Restart Renderer</span>
             </button>
-            <button id="shutdown-button" class="danger-button" type="button">
-              <span>Shutdown Renderer</span>
-            </button>
+            <!-- The hover text is on the wrapper: browsers do not all show it on a disabled button. -->
+            <span id="shutdown-wrapper" class="button-wrapper">
+              <button id="shutdown-button" class="danger-button" type="button">
+                <span>Shutdown Renderer</span>
+              </button>
+            </span>
           </div>
           <p class="copyright">Copyright 2026 IMD Technology Services, LLC</p>
         </div>

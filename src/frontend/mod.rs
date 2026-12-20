@@ -16,6 +16,7 @@ use crate::{
     renderer::{
         ControlProtocol, Renderer, TransportSnapshot, TransportState, validate_friendly_name,
     },
+    service::SystemdService,
     upnp::OpenHomePlaylist,
 };
 
@@ -44,6 +45,9 @@ struct FrontendState {
     config: Arc<Mutex<Config>>,
     config_path: PathBuf,
     exit: watch::Sender<Option<ExitRequest>>,
+    /// Set when running as a systemd service on Linux. Shutdown is then
+    /// refused: the service manager would only start the renderer again.
+    service: Option<Arc<SystemdService>>,
 }
 
 #[derive(Serialize)]
@@ -66,6 +70,9 @@ struct ConfigResponse {
     /// Exclusive, but the sample format may be changed on the way.
     may_convert: bool,
     available_backends: Vec<String>,
+    /// How to stop the renderer when it runs as a systemd service, in which
+    /// case the Shutdown button is turned off. `null` otherwise.
+    service_stop_command: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +147,7 @@ pub fn router(
     config: Arc<Mutex<Config>>,
     config_path: PathBuf,
     exit_tx: watch::Sender<Option<ExitRequest>>,
+    service: Option<SystemdService>,
 ) -> Router {
     let state = FrontendState {
         renderer,
@@ -148,6 +156,7 @@ pub fn router(
         config,
         config_path,
         exit: exit_tx,
+        service: service.map(Arc::new),
     };
 
     Router::new()
@@ -187,10 +196,10 @@ async fn upnp_logo() -> ([(&'static str, &'static str); 1], &'static [u8]) {
 
 async fn get_config(State(state): State<FrontendState>) -> Json<ConfigResponse> {
     let config = state.config.lock().await;
-    Json(config_response(&config))
+    Json(config_response(&config, state.service.as_deref()))
 }
 
-fn config_response(config: &Config) -> ConfigResponse {
+fn config_response(config: &Config, service: Option<&SystemdService>) -> ConfigResponse {
     ConfigResponse {
         version: env!("CARGO_PKG_VERSION"),
         supported_formats: audio::SUPPORTED_FORMATS
@@ -211,6 +220,7 @@ fn config_response(config: &Config) -> ConfigResponse {
             .into_iter()
             .map(|backend| backend.config_name().to_owned())
             .collect(),
+        service_stop_command: service.map(SystemdService::stop_command),
     }
 }
 
@@ -265,6 +275,16 @@ async fn restart(State(state): State<FrontendState>) -> ApiResult<Json<serde_jso
 }
 
 async fn shutdown(State(state): State<FrontendState>) -> ApiResult<Json<serde_json::Value>> {
+    if let Some(service) = &state.service {
+        return Err(api_error(
+            StatusCode::CONFLICT,
+            format!(
+                "The renderer runs as the service {}, which would start it again. Stop it with: {}",
+                service.unit,
+                service.stop_command()
+            ),
+        ));
+    }
     request_exit(&state, ExitRequest::Shutdown);
     Ok(Json(serde_json::json!({
         "message": "Renderer is shutting down."
@@ -349,7 +369,7 @@ async fn update_config(
         .set_friendly_name(&renderer_name)
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
 
-    Ok(Json(config_response(&config)))
+    Ok(Json(config_response(&config, state.service.as_deref())))
 }
 
 async fn devices_for_backend(backend: AudioBackend) -> ApiResult<Vec<DeviceInfo>> {
@@ -393,13 +413,14 @@ mod tests {
     use tokio::sync::{Mutex, watch};
 
     use super::{
-        FrontendState, INDEX_HTML, NowPlayingResponse, device_response, now_playing_response,
-        update_config,
+        ExitRequest, FrontendState, INDEX_HTML, NowPlayingResponse, device_response,
+        now_playing_response, shutdown, update_config,
     };
     use crate::{
         audio::{DeviceInfo, PlayerHandle},
         config::{AudioBackend, Config},
         renderer::Renderer,
+        service::SystemdService,
         upnp::OpenHomePlaylist,
     };
 
@@ -417,6 +438,7 @@ mod tests {
             config: Arc::new(Mutex::new(Config::default())),
             config_path: path.clone(),
             exit: watch::channel(None).0,
+            service: None,
         };
         let response =
             update_config(State(state), Json(serde_json::from_value(update).unwrap())).await;
@@ -490,6 +512,7 @@ mod tests {
             config: Arc::new(Mutex::new(Config::default())),
             config_path: path.clone(),
             exit: watch::channel(None).0,
+            service: None,
         };
         let update = serde_json::from_value(serde_json::json!({
             "renderer_name": "Test",
@@ -509,6 +532,53 @@ mod tests {
         };
         assert!(response.dop);
         assert!(saved.audio.dop);
+    }
+
+    fn shutdown_state(service: Option<SystemdService>) -> FrontendState {
+        let renderer = Arc::new(Renderer::new(
+            "test".to_owned(),
+            "Test".to_owned(),
+            PlayerHandle::detached(),
+        ));
+        FrontendState {
+            playlist: OpenHomePlaylist::new(Arc::clone(&renderer)),
+            instance: "test".into(),
+            renderer,
+            config: Arc::new(Mutex::new(Config::default())),
+            config_path: std::env::temp_dir().join("unused-renderer.toml"),
+            exit: watch::channel(None).0,
+            service: service.map(Arc::new),
+        }
+    }
+
+    #[tokio::test]
+    async fn shutdown_is_refused_when_running_as_a_service() {
+        let state = shutdown_state(Some(SystemdService {
+            unit: "dlna-music-renderer.service".to_owned(),
+            user: false,
+        }));
+        let exit = state.exit.subscribe();
+
+        let Err((status, Json(error))) = shutdown(State(state.clone())).await else {
+            panic!("shutdown was accepted");
+        };
+        assert_eq!(status, axum::http::StatusCode::CONFLICT);
+        assert!(error.error.contains("sudo systemctl stop dlna-music-renderer.service"));
+
+        // request_exit waits 500 ms before signalling.
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        assert_eq!(*exit.borrow(), None, "no exit was requested");
+    }
+
+    #[tokio::test]
+    async fn shutdown_works_when_started_by_hand() {
+        let state = shutdown_state(None);
+        let exit = state.exit.subscribe();
+
+        assert!(shutdown(State(state.clone())).await.is_ok());
+        // request_exit waits 500 ms before signalling.
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        assert_eq!(*exit.borrow(), Some(ExitRequest::Shutdown));
     }
 
     const DIDL: &str = r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>So What</dc:title><upnp:artist>Miles Davis</upnp:artist><res protocolInfo="http-get:*:audio/flac:*" duration="0:09:22.000">http://media/so-what.flac</res></item></DIDL-Lite>"#;

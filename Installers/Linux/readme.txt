@@ -15,32 +15,63 @@ It comes as a package for your system and processor:
   Raspberry Pi or other 64-bit ARM board.
 
 
-Installing
-----------
+Which do I need: install or update?
+-----------------------------------
 
-Debian, Ubuntu, Raspberry Pi OS:
+Check whether the renderer is already installed:
 
-  sudo apt install ./dlna-music-renderer_0.5.1-1_arm64.deb
+  Debian, Ubuntu, Raspberry Pi OS:   dpkg -s dlna-music-renderer | grep Version
+  Fedora, RHEL, openSUSE:            rpm -q dlna-music-renderer
 
-Fedora, RHEL, Rocky, Alma:
+- "not installed" (or no Version line): follow "First-time installation".
+- A version is shown, older than the file you downloaded: follow
+  "Updating to a new version".
 
-  sudo dnf install ./dlna-music-renderer-0.5.1-1.x86_64.rpm
+The command to type is the same in both cases. The difference is what the
+package does, and what you do afterwards.
 
-openSUSE:
+In the examples below, use the name of the file you downloaded. The "./"
+matters: it tells the package manager to install that file rather than
+look for a package of that name online.
 
-  sudo zypper install ./dlna-music-renderer-0.5.1-1.x86_64.rpm
 
-(Use the name of the file you downloaded. The "./" matters: it tells the
-package manager to install that file rather than look for a package of
-that name online.)
+First-time installation
+-----------------------
 
-The package installs the renderer for the whole system and starts it
-straight away. Open the settings page in a browser to choose the audio
-device and name the renderer:
+1. Install the package:
 
-  http://<this machine's address>:49494
+     Debian, Ubuntu, Raspberry Pi OS:
+       sudo apt install ./dlna-music-renderer_0.5.2-1_arm64.deb
 
-What the package does:
+     Fedora, RHEL, Rocky, Alma:
+       sudo dnf install ./dlna-music-renderer-0.5.2-1.x86_64.rpm
+
+     openSUSE:
+       sudo zypper install ./dlna-music-renderer-0.5.2-1.x86_64.rpm
+
+   The renderer starts straight away, and at every boot from then on.
+
+2. Only if the machine has a firewall turned on, allow the renderer
+   through it. This is needed once, not after updates.
+
+     Fedora and other systems with firewalld:
+       sudo firewall-cmd --permanent --add-service=dlna-music-renderer
+       sudo firewall-cmd --reload
+
+     Ubuntu with ufw turned on:
+       sudo ufw allow 49494/tcp
+       sudo ufw allow 1900/udp
+
+   That opens TCP 49494 (UPnP and the settings page) and UDP 1900
+   (discovery). If you change http_port in renderer.toml, open that port
+   instead.
+
+3. Open the settings page in a browser, choose the audio device and name
+   the renderer:
+
+     http://<this machine's address>:49494
+
+What a first-time installation does:
 
 - Installs the program as /usr/bin/dlna_music_renderer.
 
@@ -52,30 +83,52 @@ What the package does:
   starts at boot, whether or not anybody logs in, and is restarted if it
   stops.
 
-- On a new installation, creates the settings file
-  /etc/dlna_music_renderer/renderer.toml. On an upgrade the existing file is
-  kept, with the renderer's name, identity (UUID) and audio settings.
-
-Fedora and other systems running firewalld block the renderer from the
-network until you allow it:
-
-  sudo firewall-cmd --permanent --add-service=dlna-music-renderer
-  sudo firewall-cmd --reload
-
-That opens TCP 49494 (UPnP and the settings page) and UDP 1900 (discovery).
-On Ubuntu with ufw turned on, the same is:
-
-  sudo ufw allow 49494/tcp
-  sudo ufw allow 1900/udp
-
-If you change http_port in renderer.toml, open that port instead.
+- Creates the settings file /etc/dlna_music_renderer/renderer.toml. On its
+  first run the renderer gives itself a unique identity (UUID) and a
+  default name, and saves them there.
 
 
-Upgrading
----------
+Updating to a new version
+-------------------------
 
-Install the newer package the same way. The renderer is restarted with the
-new version, and its settings are kept.
+Do NOT uninstall the old version first. Install the new package over it,
+and it is upgraded in place:
+
+  Debian, Ubuntu, Raspberry Pi OS:
+    sudo apt install ./dlna-music-renderer_0.5.2-1_arm64.deb
+
+  Fedora, RHEL, Rocky, Alma:
+    sudo dnf install ./dlna-music-renderer-0.5.2-1.x86_64.rpm
+
+  openSUSE:
+    sudo zypper install ./dlna-music-renderer-0.5.2-1.x86_64.rpm
+
+What an update does:
+
+- Replaces the program with the new version and restarts the renderer
+  with it. Anything playing stops; start it again from your control point.
+
+- Keeps /etc/dlna_music_renderer/renderer.toml as it is: the renderer's
+  name, identity (UUID), port and audio settings. Control points see the
+  same renderer as before, so there is nothing to set up again.
+
+- Leaves the service as you had it: if you had turned off start at boot
+  ("systemctl disable"), it stays off.
+
+There is no need to repeat the firewall step or to visit the settings page.
+
+To check the update worked:
+
+  dpkg -s dlna-music-renderer | grep Version     (Debian, Ubuntu, Pi OS)
+  rpm -q dlna-music-renderer                     (Fedora, RHEL, openSUSE)
+  systemctl status dlna-music-renderer           should say "active (running)"
+
+The settings page also shows the version at the top.
+
+Removing the old version first is not needed, and it costs the settings
+on Fedora/RHEL/openSUSE ("dnf remove") and with "apt purge", which gives
+the renderer a new identity. Only do that to start again from scratch
+(see "Uninstalling").
 
 
 Where the files are
@@ -143,9 +196,10 @@ Controlling the renderer
   sudo systemctl enable dlna-music-renderer     start it at boot again
   journalctl -u dlna-music-renderer -f          follow its log
 
-Because the service restarts the renderer whenever it exits, the Shutdown
-button on the settings page restarts it too. To keep it stopped, use
-"sudo systemctl stop dlna-music-renderer".
+The renderer knows when it runs as this service, and then turns off the
+Shutdown button on the settings page: the service would only start it
+again. Hover over the button to see the command that stops it,
+"sudo systemctl stop dlna-music-renderer". The Restart button still works.
 
 
 Uninstalling

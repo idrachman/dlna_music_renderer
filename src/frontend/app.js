@@ -8,6 +8,7 @@ const statusMessage = document.querySelector("#status");
 const saveButton = document.querySelector("#save-button");
 const restartButton = document.querySelector("#restart-button");
 const shutdownButton = document.querySelector("#shutdown-button");
+const shutdownWrapper = document.querySelector("#shutdown-wrapper");
 const versionLabel = document.querySelector("#app-version");
 const supportedFormats = document.querySelector("#supported-formats");
 const nowPlayingState = document.querySelector("#now-playing-state");
@@ -170,6 +171,7 @@ async function initialize() {
     dopChoice = currentConfig.dop;
     wasapiExclusive = currentConfig.exclusive_setting;
     showSettingsStatus();
+    showServiceShutdown(currentConfig.service_stop_command);
     document.querySelector("#default-port").textContent = currentConfig.default_port;
 
     backendSelect.replaceChildren(
@@ -380,6 +382,18 @@ restartButton.addEventListener("click", async () => {
   restartButton.disabled = false;
 });
 
+// Running as a systemd service (Linux), Shutdown would only have the
+// service start the renderer again, so the button is off and its hover text
+// says how to stop the service.
+function showServiceShutdown(stopCommand) {
+  const locked = Boolean(stopCommand);
+  shutdownButton.disabled = locked;
+  shutdownButton.classList.toggle("service-locked", locked);
+  shutdownWrapper.title = locked
+    ? `Running as a service. To stop it, run: ${stopCommand}`
+    : "";
+}
+
 shutdownButton.addEventListener("click", async () => {
   if (!window.confirm("Shut down the renderer? It will need to be started again manually.")) {
     return;
@@ -395,7 +409,7 @@ shutdownButton.addEventListener("click", async () => {
     showStatus(`Could not shut down the renderer: ${error.message}`, true);
     saveButton.disabled = false;
     restartButton.disabled = false;
-    shutdownButton.disabled = false;
+    shutdownButton.disabled = shutdownButton.classList.contains("service-locked");
   }
 });
 

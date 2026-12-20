@@ -4,6 +4,7 @@ mod didl;
 mod frontend;
 mod net;
 mod renderer;
+mod service;
 mod ssdp;
 mod upnp;
 mod xml;
@@ -36,6 +37,16 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::load_or_create(&config_path)?;
     let shared_config = Arc::new(Mutex::new(config.clone()));
     info!(version = env!("CARGO_PKG_VERSION"), name = %config.friendly_name, uuid = %config.uuid, settings = %config_path.display(), "starting renderer");
+
+    let systemd_service = service::systemd_service();
+    match &systemd_service {
+        Some(service) => info!(
+            unit = %service.unit,
+            "running as a systemd service; Shutdown on the settings page is off, stop it with: {}",
+            service.stop_command()
+        ),
+        None => info!("not running as a systemd service"),
+    }
 
     check_output_device(&config.audio);
     info!("{}", config.audio.dop_status());
@@ -73,6 +84,7 @@ async fn main() -> anyhow::Result<()> {
         Arc::clone(&shared_config),
         config_path,
         exit_tx,
+        systemd_service,
     ));
     let listener = TcpListener::bind(("0.0.0.0", config.http_port))
         .await

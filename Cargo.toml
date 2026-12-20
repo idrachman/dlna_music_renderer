@@ -1,6 +1,6 @@
 [package]
 name = "dlna_music_renderer"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 description = "Bit-perfect, gapless UPnP/DLNA audio renderer"
 repository = "https://github.com/idrachman/dlna_music_renderer"
@@ -26,12 +26,36 @@ priority = "optional"
 depends = "libasound2t64 | libasound2, libc6 (>= 2.34), systemd"
 maintainer-scripts = "Installers/Linux/debian/"
 assets = [
-    ["target/release/dlna_music_renderer", "usr/bin/", "755"],
-    ["Installers/Linux/dlna-music-renderer.service", "usr/lib/systemd/system/", "644"],
-    ["Installers/Linux/dlna-music-renderer.sysusers", "usr/lib/sysusers.d/dlna-music-renderer.conf", "644"],
-    ["Installers/Linux/configure.sh", "usr/share/dlna-music-renderer/", "644"],
-    ["Installers/Linux/renderer.toml", "usr/share/dlna-music-renderer/", "644"],
-    ["Installers/Linux/readme.txt", "usr/share/doc/dlna-music-renderer/README", "644"],
+    [
+        "target/release/dlna_music_renderer",
+        "usr/bin/",
+        "755",
+    ],
+    [
+        "Installers/Linux/dlna-music-renderer.service",
+        "usr/lib/systemd/system/",
+        "644",
+    ],
+    [
+        "Installers/Linux/dlna-music-renderer.sysusers",
+        "usr/lib/sysusers.d/dlna-music-renderer.conf",
+        "644",
+    ],
+    [
+        "Installers/Linux/configure.sh",
+        "usr/share/dlna-music-renderer/",
+        "644",
+    ],
+    [
+        "Installers/Linux/renderer.toml",
+        "usr/share/dlna-music-renderer/",
+        "644",
+    ],
+    [
+        "Installers/Linux/readme.txt",
+        "usr/share/doc/dlna-music-renderer/README",
+        "644",
+    ],
 ]
 
 # Fedora/RHEL/openSUSE (.rpm), built by cargo-generate-rpm.

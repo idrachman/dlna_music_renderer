@@ -17,8 +17,9 @@ Environment=DLNA_RENDERER_TOML_CONFIG_FILE_PATH=/etc/dlna_music_renderer/rendere
 # SIGINT, as with Ctrl+C.
 KillSignal=SIGINT
 TimeoutStopSec=10
-# Also covers Restart and Shutdown on the settings page. To stop the
-# renderer: sudo systemctl stop dlna-music-renderer
+# Also covers Restart on the settings page, which exits for systemd to start
+# the renderer again. Shutdown there is turned off while running as a
+# service; stop it with: sudo systemctl stop dlna-music-renderer
 Restart=always
 RestartSec=2
 

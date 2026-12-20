@@ -605,6 +605,15 @@ button:disabled {
   transform: none;
 }
 
+.button-wrapper {
+  display: inline-flex;
+}
+
+/* Off for good while running as a service, not busy. */
+.danger-button.service-locked:disabled {
+  cursor: not-allowed;
+}
+
 .footer-note {
   margin: 19px 0 0 5px;
   font-size: 12px;
@@ -678,7 +687,8 @@ code {
     text-align: left;
   }
 
-  button {
+  button,
+  .button-wrapper {
     width: 100%;
   }
 }
