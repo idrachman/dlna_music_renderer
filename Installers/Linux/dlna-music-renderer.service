@@ -1,0 +1,33 @@
+[Unit]
+Description=DLNA Music Renderer (bit-perfect UPnP/DLNA audio renderer)
+Documentation=file:/usr/share/doc/dlna-music-renderer/README
+Wants=network-online.target
+After=network-online.target sound.target
+
+[Service]
+Type=simple
+User=dlna-renderer
+Group=dlna-renderer
+# Access to the ALSA devices in /dev/snd.
+SupplementaryGroups=audio
+ExecStart=/usr/bin/dlna_music_renderer
+Environment=DLNA_RENDERER_TOML_CONFIG_FILE_PATH=/etc/dlna_music_renderer/renderer.toml
+
+# The renderer shuts down cleanly (SSDP byebye, audio device released) on
+# SIGINT, as with Ctrl+C.
+KillSignal=SIGINT
+TimeoutStopSec=10
+# Also covers Restart and Shutdown on the settings page. To stop the
+# renderer: sudo systemctl stop dlna-music-renderer
+Restart=always
+RestartSec=2
+
+# The only file the renderer writes is its settings file.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/dlna_music_renderer
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

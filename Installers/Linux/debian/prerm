@@ -1,0 +1,10 @@
+#!/bin/sh
+# Debian/Ubuntu: before the files are removed. On an upgrade the renderer
+# keeps running until postinst restarts it with the new version.
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop dlna-music-renderer.service >/dev/null || true
+fi
+
+exit 0

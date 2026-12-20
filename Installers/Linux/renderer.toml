@@ -1,0 +1,16 @@
+# Starting settings for a new installation. The package copies this file to
+# /etc/dlna_music_renderer/renderer.toml when that file does not exist yet.
+#
+# There is deliberately no `uuid` or `friendly_name` here: on first run the
+# renderer generates a unique UUID for this installation and a default name,
+# and saves both to this file. Never ship a file that contains a UUID, or
+# every installation will share one identity on the network.
+
+http_port = 49494
+
+[audio]
+backend = "alsa"
+# Unset means the system default device, which is shared and not
+# bit-perfect. Choose a hw: device on the settings page, or list the exact
+# names with: sudo -u dlna-renderer dlna_music_renderer --list-devices
+# output_device = "hw:CARD=DAC,DEV=0"

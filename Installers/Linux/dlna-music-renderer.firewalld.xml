@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>DLNA Music Renderer</short>
+  <description>UPnP/DLNA audio renderer: UPnP control and the settings page (TCP 49494, the default http_port) and SSDP discovery (UDP 1900).</description>
+  <port protocol="tcp" port="49494"/>
+  <port protocol="udp" port="1900"/>
+</service>

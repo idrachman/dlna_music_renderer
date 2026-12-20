@@ -30,6 +30,25 @@ On startup the renderer a console window/terminal is opened with its name and th
 
 The Windows installer is built with Inno Setup from [Installers/Windows/dlna_music_renderer_install.iss](Installers/Windows/dlna_music_renderer_install.iss).
 
+### Linux packages
+
+On Linux the renderer is installed from a package, for the whole system: a `.deb` for Debian, Ubuntu and Raspberry Pi OS, and an `.rpm` for Fedora, RHEL/Rocky/Alma and openSUSE, each for amd64 (x86-64) and arm64. Both need glibc 2.34 or later (Debian 12, Raspberry Pi OS Bookworm, Ubuntu 22.04, RHEL 9 and newer).
+
+```sh
+sudo apt install ./dlna-music-renderer_0.5.1-1_arm64.deb     # Debian, Ubuntu, Raspberry Pi OS
+sudo dnf install ./dlna-music-renderer-0.5.1-1.x86_64.rpm    # Fedora, RHEL
+```
+
+The package installs `/usr/bin/dlna_music_renderer` and the systemd service `dlna-music-renderer`, which runs as the system account `dlna-renderer` (in the `audio` group) and starts at boot. Its settings file is `/etc/dlna_music_renderer/renderer.toml`, created from [a template](Installers/Linux/renderer.toml) on a new installation and kept on upgrades. `apt remove` keeps the settings and `apt purge` deletes them; `dnf remove` deletes them. On systems with firewalld, open the ports with `sudo firewall-cmd --permanent --add-service=dlna-music-renderer && sudo firewall-cmd --reload`. The user guide installed with the package is [Installers/Linux/readme.txt](Installers/Linux/readme.txt).
+
+To build the packages, on Linux (WSL works), after `cargo install cargo-deb cargo-generate-rpm`:
+
+```sh
+Installers/Linux/build-packages.sh amd64 arm64
+```
+
+This writes `dlna-music-renderer_<version>-1_<arch>.deb` and `dlna-music-renderer-<version>-1.<arch>.rpm` to `Installers/Linux/OutputAMD64/` and `OutputARM64/`. arm64 is cross-built using [.cargo/config.toml](.cargo/config.toml), which needs `gcc-aarch64-linux-gnu` and the arm64 `libasound2-dev`; with no argument the script builds for the machine it runs on. The package definitions are in `Cargo.toml` (`[package.metadata.deb]` and `[package.metadata.generate-rpm]`), with the service, install scripts and template in [Installers/Linux/](Installers/Linux/).
+
 ### Network ports
 
 | Port | Protocol | Used for |
@@ -90,7 +109,8 @@ All settings live in one TOML file. The renderer creates it with defaults on fir
 **Location**
 
 - Windows: `%LOCALAPPDATA%\dlna_music_renderer\renderer.toml`
-- macOS and Linux: `$XDG_CONFIG_HOME/dlna_music_renderer/renderer.toml`, or `~/.config/dlna_music_renderer/renderer.toml` if that variable is unset
+- Linux, installed from the package: `/etc/dlna_music_renderer/renderer.toml`
+- macOS, and Linux when run by hand: `$XDG_CONFIG_HOME/dlna_music_renderer/renderer.toml`, or `~/.config/dlna_music_renderer/renderer.toml` if that variable is unset
 - Set the environment variable `DLNA_RENDERER_TOML_CONFIG_FILE_PATH` to the full path of a different file to use that instead.
 
 **Example**

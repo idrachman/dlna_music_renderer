@@ -2,9 +2,65 @@
 name = "dlna_music_renderer"
 version = "0.5.1"
 edition = "2024"
+description = "Bit-perfect, gapless UPnP/DLNA audio renderer"
+repository = "https://github.com/idrachman/dlna_music_renderer"
 
 [package.metadata]
 copyright = "Copyright 2026 IMD Technology Services, LLC"
+
+# Linux packages: build with Installers/Linux/build-packages.sh.
+# Debian/Ubuntu/Raspberry Pi OS (.deb), built by cargo-deb.
+[package.metadata.deb]
+name = "dlna-music-renderer"
+maintainer = "IMD Technology Services, LLC"
+copyright = "2026, IMD Technology Services, LLC"
+extended-description = """\
+A bit-perfect, gapless UPnP/DLNA audio renderer with a web settings page. \
+Runs as the system service dlna-music-renderer under its own account, \
+with its settings in /etc/dlna_music_renderer/renderer.toml."""
+section = "sound"
+priority = "optional"
+# Not "$auto": that would require libc6 >= 2.39 (only for two symbols Rust
+# links weakly) and the libasound2t64 name, which shut out Debian 12 and
+# Raspberry Pi OS Bookworm. The binary needs glibc 2.34.
+depends = "libasound2t64 | libasound2, libc6 (>= 2.34), systemd"
+maintainer-scripts = "Installers/Linux/debian/"
+assets = [
+    ["target/release/dlna_music_renderer", "usr/bin/", "755"],
+    ["Installers/Linux/dlna-music-renderer.service", "usr/lib/systemd/system/", "644"],
+    ["Installers/Linux/dlna-music-renderer.sysusers", "usr/lib/sysusers.d/dlna-music-renderer.conf", "644"],
+    ["Installers/Linux/configure.sh", "usr/share/dlna-music-renderer/", "644"],
+    ["Installers/Linux/renderer.toml", "usr/share/dlna-music-renderer/", "644"],
+    ["Installers/Linux/readme.txt", "usr/share/doc/dlna-music-renderer/README", "644"],
+]
+
+# Fedora/RHEL/openSUSE (.rpm), built by cargo-generate-rpm.
+[package.metadata.generate-rpm]
+name = "dlna-music-renderer"
+release = "1"
+license = "Proprietary"
+summary = "Bit-perfect, gapless UPnP/DLNA audio renderer"
+post_install_script = "Installers/Linux/rpm/post_install.sh"
+pre_uninstall_script = "Installers/Linux/rpm/pre_uninstall.sh"
+post_uninstall_script = "Installers/Linux/rpm/post_uninstall.sh"
+assets = [
+    { source = "target/release/dlna_music_renderer", dest = "/usr/bin/dlna_music_renderer", mode = "755" },
+    { source = "Installers/Linux/dlna-music-renderer.service", dest = "/usr/lib/systemd/system/dlna-music-renderer.service", mode = "644" },
+    { source = "Installers/Linux/dlna-music-renderer.sysusers", dest = "/usr/lib/sysusers.d/dlna-music-renderer.conf", mode = "644" },
+    { source = "Installers/Linux/dlna-music-renderer.firewalld.xml", dest = "/usr/lib/firewalld/services/dlna-music-renderer.xml", mode = "644" },
+    { source = "Installers/Linux/configure.sh", dest = "/usr/share/dlna-music-renderer/configure.sh", mode = "644" },
+    { source = "Installers/Linux/renderer.toml", dest = "/usr/share/dlna-music-renderer/renderer.toml", mode = "644" },
+    { source = "Installers/Linux/readme.txt", dest = "/usr/share/doc/dlna-music-renderer/README", mode = "644", doc = true },
+]
+
+# Declared by hand, as for the .deb: the automatic list asks for glibc 2.39
+# and cannot read a cross-built (arm64) binary at all.
+auto-req = "no"
+
+[package.metadata.generate-rpm.requires]
+"libasound.so.2()(64bit)" = "*"
+"libc.so.6(GLIBC_2.34)(64bit)" = "*"
+systemd = "*"
 
 [features]
 # ASIO is included by default on Windows. Building it needs LLVM (libclang)

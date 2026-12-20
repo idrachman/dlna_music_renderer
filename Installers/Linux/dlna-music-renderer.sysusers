@@ -1,0 +1,2 @@
+# The system account the renderer runs as (systemd-sysusers format).
+u dlna-renderer - "DLNA Music Renderer" /nonexistent

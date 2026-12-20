@@ -1,0 +1,30 @@
+#!/bin/sh
+# Debian/Ubuntu: after the files are unpacked, on install and upgrade.
+set -e
+
+UNIT=dlna-music-renderer.service
+
+case "$1" in
+    configure|abort-upgrade|abort-deconfigure|abort-remove)
+        sh /usr/share/dlna-music-renderer/configure.sh
+
+        # Enable at boot on a new installation. deb-systemd-helper remembers
+        # if the administrator disabled the service, and then leaves it so.
+        deb-systemd-helper unmask "$UNIT" >/dev/null || true
+        if deb-systemd-helper --quiet was-enabled "$UNIT"; then
+            deb-systemd-helper enable "$UNIT" >/dev/null || true
+        else
+            deb-systemd-helper update-state "$UNIT" >/dev/null || true
+        fi
+
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null || true
+            # Start on a new installation, restart on an upgrade. A failure to
+            # start (port in use, say) must not fail the installation.
+            if [ -n "$2" ]; then action=restart; else action=start; fi
+            deb-systemd-invoke "$action" "$UNIT" >/dev/null || true
+        fi
+        ;;
+esac
+
+exit 0

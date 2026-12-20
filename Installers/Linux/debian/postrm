@@ -1,0 +1,26 @@
+#!/bin/sh
+# Debian/Ubuntu: after the files are removed.
+#   apt remove  keeps /etc/dlna_music_renderer (name, UUID, audio settings)
+#   apt purge   deletes it as well
+set -e
+
+UNIT=dlna-music-renderer.service
+
+case "$1" in
+    remove)
+        deb-systemd-helper mask "$UNIT" >/dev/null 2>&1 || true
+        ;;
+    purge)
+        deb-systemd-helper purge "$UNIT" >/dev/null 2>&1 || true
+        deb-systemd-helper unmask "$UNIT" >/dev/null 2>&1 || true
+        rm -rf /etc/dlna_music_renderer
+        # The dlna-renderer account is kept, as Debian policy recommends for
+        # system accounts.
+        ;;
+esac
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+fi
+
+exit 0

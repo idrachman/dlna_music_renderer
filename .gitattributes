@@ -1,0 +1,9 @@
+# Files that run or are installed on Linux and macOS: keep LF line endings on
+# every checkout.
+*.sh text eol=lf
+Installers/Linux/*.txt text eol=lf
+Installers/Linux/*.toml text eol=lf
+Installers/Linux/*.service text eol=lf
+Installers/Linux/*.sysusers text eol=lf
+Installers/Linux/*.xml text eol=lf
+Installers/Linux/debian/* text eol=lf
