@@ -76,6 +76,12 @@ pub trait OutputStream {
     /// Drops everything queued without playing it (stop, seek).
     fn flush(&mut self) -> anyhow::Result<()>;
 
+    /// Gets the stream ready for audio from a new position. By default what
+    /// is queued is dropped; a backend may let it play out instead.
+    fn flush_for_seek(&mut self) -> anyhow::Result<()> {
+        self.flush()
+    }
+
     /// Blocks until everything queued has been played (end of track).
     fn drain(&mut self) -> anyhow::Result<()>;
 

@@ -46,6 +46,15 @@ pub fn list_devices() -> anyhow::Result<Vec<DeviceInfo>> {
         .collect())
 }
 
+/// Whether a seek leaves the stream as it is. Stopping and restarting a
+/// running stream has left a USB DAC (Singxer G2) refusing audio with an I/O
+/// error, so it is kept running and what is queued (up to the buffer, about
+/// half a second) plays out. A stream in any other state is not running, and
+/// is flushed so that no old audio is heard later.
+fn keeps_running_through_seek(state: State) -> bool {
+    state == State::Running
+}
+
 pub fn open(
     device_name: Option<&str>,
     format: StreamFormat,
@@ -178,6 +187,8 @@ impl OutputStream for AlsaStream {
             Ok(written) => Ok(written),
             Err(error) => {
                 // Underrun (EPIPE) or suspend: recover and let the caller retry.
+                // The state is read first, as recovering changes it.
+                warn!(%error, state = ?self.pcm.state(), "ALSA write error");
                 self.pcm
                     .try_recover(error, true)
                     .context("ALSA write failed")?;
@@ -206,6 +217,13 @@ impl OutputStream for AlsaStream {
         Ok(())
     }
 
+    fn flush_for_seek(&mut self) -> anyhow::Result<()> {
+        if keeps_running_through_seek(self.pcm.state()) {
+            return Ok(());
+        }
+        self.flush()
+    }
+
     fn drain(&mut self) -> anyhow::Result<()> {
         self.pcm.drain()?;
         self.pcm.prepare()?;
@@ -220,5 +238,20 @@ impl OutputStream for AlsaStream {
 impl Drop for AlsaStream {
     fn drop(&mut self) {
         let _ = self.pcm.drop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alsa::pcm::State;
+
+    use super::keeps_running_through_seek;
+
+    #[test]
+    fn only_a_running_stream_is_left_alone_by_a_seek() {
+        assert!(keeps_running_through_seek(State::Running));
+        for state in [State::Paused, State::Setup, State::Prepared, State::XRun] {
+            assert!(!keeps_running_through_seek(state), "{state:?}");
+        }
     }
 }

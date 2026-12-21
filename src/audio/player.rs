@@ -182,6 +182,10 @@ struct Playback {
     /// The decoded block being written, and how much of it is done.
     pending: Vec<i32>,
     pending_offset: usize,
+    /// When the device was opened and when it was last seeked, to say in the
+    /// log what led up to a failed write.
+    opened_at: Instant,
+    seeked_at: Option<Instant>,
 }
 
 impl Playback {
@@ -355,9 +359,11 @@ impl Player {
             Command::Stop => self.close(),
             Command::Seek(seconds) => match self.playback.as_mut() {
                 Some(playback) => {
+                    info!(seconds, "seeking");
+                    playback.seeked_at = Some(Instant::now());
                     let result = playback
                         .output
-                        .flush()
+                        .flush_for_seek()
                         .and_then(|()| playback.decoder.seek(seconds));
                     match result {
                         Ok(position) => {
@@ -423,6 +429,8 @@ impl Player {
             frames_written: 0,
             pending: Vec::new(),
             pending_offset: 0,
+            opened_at: Instant::now(),
+            seeked_at: None,
         })
     }
 
@@ -453,7 +461,15 @@ impl Player {
                 playback.pending_offset += frames * usize::from(playback.format.channels);
                 playback.frames_written += frames as u64;
             }
-            Err(error) => return self.fail(error),
+            Err(error) => {
+                warn!(
+                    since_open = ?playback.opened_at.elapsed(),
+                    since_seek = ?playback.seeked_at.map(|at| at.elapsed()),
+                    frames_since_open_or_seek = playback.frames_written,
+                    "writing to the audio device failed"
+                );
+                return self.fail(error);
+            }
         }
 
         if self.last_report.elapsed() >= POSITION_INTERVAL {
