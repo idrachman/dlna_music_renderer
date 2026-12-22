@@ -148,6 +148,14 @@
               <dd id="now-playing-format">&mdash;</dd>
             </div>
           </dl>
+          <div class="progress-row">
+            <span class="progress-time progress-elapsed" id="now-playing-elapsed" title="Time played">0:00</span>
+            <div class="progress" id="now-playing-progress" role="progressbar" aria-label="Track progress"
+              aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="progress-fill" id="now-playing-progress-fill"></div>
+            </div>
+            <span class="progress-time progress-remaining" id="now-playing-remaining" title="Time remaining">-0:00</span>
+          </div>
           <p id="now-playing-error" class="now-playing-error" role="alert" hidden></p>
           <p class="queue-note">List only available in OH mode</p>
           <div id="queue-scroll" class="queue-scroll" tabindex="0" role="region" aria-label="Play queue">

@@ -411,6 +411,41 @@ select:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.progress-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.progress-time {
+  min-width: 4.5em;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-remaining {
+  text-align: right;
+}
+
+.progress {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #dbe6e0;
+}
+
+.progress-fill {
+  width: 0;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--green);
+  /* Matches the 2 s poll, so the bar glides between updates. */
+  transition: width 2s linear;
+}
+
 .now-playing-error {
   margin: 14px 0 0;
   padding: 10px 12px;
@@ -428,7 +463,7 @@ select:focus {
 }
 
 .queue-note {
-  margin: 18px 0 6px;
+  margin: 28px 0 6px;
   color: var(--muted);
   font-size: 12px;
 }

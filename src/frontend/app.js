@@ -16,6 +16,10 @@ const nowPlayingState = document.querySelector("#now-playing-state");
 const nowPlayingArtist = document.querySelector("#now-playing-artist");
 const nowPlayingTitle = document.querySelector("#now-playing-title");
 const nowPlayingDuration = document.querySelector("#now-playing-duration");
+const nowPlayingProgress = document.querySelector("#now-playing-progress");
+const nowPlayingProgressFill = document.querySelector("#now-playing-progress-fill");
+const nowPlayingElapsed = document.querySelector("#now-playing-elapsed");
+const nowPlayingRemaining = document.querySelector("#now-playing-remaining");
 const nowPlayingFormat = document.querySelector("#now-playing-format");
 const nowPlayingError = document.querySelector("#now-playing-error");
 const nowPlayingProtocol = document.querySelector("#now-playing-protocol");
@@ -204,6 +208,20 @@ function formatDuration(totalSeconds) {
     : `${minutes}:${seconds}`;
 }
 
+function showProgress(position, duration) {
+  const percent = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  nowPlayingProgressFill.style.width = `${percent}%`;
+  // Without a track, both times read 0:00.
+  const known = duration > 0;
+  nowPlayingElapsed.textContent = formatDuration(known ? Math.min(position, duration) : 0);
+  nowPlayingRemaining.textContent = `-${formatDuration(known ? Math.max(0, duration - position) : 0)}`;
+  nowPlayingProgress.setAttribute("aria-valuenow", String(Math.round(percent)));
+  nowPlayingProgress.setAttribute(
+    "aria-valuetext",
+    duration > 0 ? `${formatDuration(position)} of ${formatDuration(duration)}` : "Unknown length",
+  );
+}
+
 async function refreshNowPlaying() {
   if (document.hidden) return;
   try {
@@ -216,6 +234,7 @@ async function refreshNowPlaying() {
     nowPlayingDuration.textContent = track.duration_seconds == null
       ? "—"
       : formatDuration(track.duration_seconds);
+    showProgress(idle ? 0 : track.position_seconds, track.duration_seconds);
     nowPlayingFormat.textContent = idle || !track.format ? "—" : track.format;
     nowPlayingError.textContent = track.error || "";
     nowPlayingError.hidden = !track.error;

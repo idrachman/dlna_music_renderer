@@ -127,6 +127,8 @@ struct NowPlayingResponse {
     title: Option<String>,
     artist: Option<String>,
     duration_seconds: Option<u64>,
+    /// How far into the track playback is, for the progress bar.
+    position_seconds: u64,
     /// The format the decoder found, e.g. `FLAC 16-bit 44.1 kHz`.
     format: Option<String>,
     /// Why the track could not be played, when it could not.
@@ -273,6 +275,7 @@ fn now_playing_response(
         title: track.and_then(|track| track.title.clone()),
         artist: track.and_then(|track| track.artist.clone()),
         duration_seconds: snapshot.duration_seconds(),
+        position_seconds: snapshot.position_seconds,
         format: snapshot.decoded_format.clone(),
         error: snapshot.failure.clone(),
         protocol: controller.map(|protocol| match protocol {
@@ -617,6 +620,7 @@ mod tests {
                 title: None,
                 artist: None,
                 duration_seconds: None,
+                position_seconds: 0,
                 format: None,
                 error: None,
                 protocol: None,
@@ -636,6 +640,7 @@ mod tests {
                 title: Some("So What".to_owned()),
                 artist: Some("Miles Davis".to_owned()),
                 duration_seconds: Some(562),
+                position_seconds: 0,
                 format: Some("FLAC 16-bit 44.1 kHz".to_owned()),
                 error: None,
                 protocol: None,
