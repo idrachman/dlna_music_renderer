@@ -236,6 +236,30 @@ impl Preload {
     }
 }
 
+/// Where in playing a track `error` happened, in plain words for the log.
+fn failure_stage(error: &anyhow::Error) -> &'static str {
+    match error.downcast_ref::<PlaybackError>() {
+        Some(PlaybackError::MediaServer { .. }) => "contacting the media server",
+        Some(PlaybackError::UnsupportedFile { .. }) => "reading the file",
+        Some(PlaybackError::DopDisabled) => "checking the format against the settings",
+        Some(_) => "opening the audio device",
+        None => {
+            let text = format!("{error:#}");
+            if text.contains("opening the audio device") {
+                "opening the audio device"
+            } else if text.contains("seeking") {
+                "seeking"
+            } else if text.contains("pausing") || text.contains("resuming") {
+                "pausing or resuming"
+            } else if text.contains("writing") {
+                "writing to the audio device"
+            } else {
+                "decoding or streaming"
+            }
+        }
+    }
+}
+
 fn open_decoder(uri: &str, mime_type: Option<&str>) -> anyhow::Result<TrackDecoder> {
     // The reason carries the whole original message, for the log too.
     let source = HttpSource::open(uri).map_err(|error| {
@@ -312,6 +336,7 @@ impl Player {
                 uri,
                 mime_type,
             } => {
+                info!(%uri, session, "new track set by the control point");
                 self.close();
                 self.next = None;
                 self.track = Some(Track {
@@ -325,6 +350,7 @@ impl Player {
                 uri,
                 mime_type,
             } => {
+                info!(%uri, session, "next track set by the control point");
                 self.next = Some(NextTrack {
                     track: Track {
                         session,
@@ -356,7 +382,10 @@ impl Player {
                     self.state = State::Paused;
                 }
             }
-            Command::Stop => self.close(),
+            Command::Stop => {
+                info!(session = self.session(), "stopped by the control point");
+                self.close();
+            }
             Command::Seek(seconds) => match self.playback.as_mut() {
                 Some(playback) => {
                     info!(seconds, "seeking");
@@ -499,11 +528,20 @@ impl Player {
             Preload::Opening(receiver) => match receiver.try_recv() {
                 Ok(Ok(decoder)) => Some(Preload::Ready(decoder)),
                 Ok(Err(error)) => {
-                    warn!("could not open the next track ahead of time: {error:#}");
+                    warn!(
+                        uri = %next.track.uri,
+                        "could not open the next track ahead of time, so it will be opened when the current track ends and there may be a gap: {error:#}"
+                    );
                     Some(Preload::Failed)
                 }
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Preload::Failed),
+                Err(TryRecvError::Disconnected) => {
+                    warn!(
+                        uri = %next.track.uri,
+                        "the task opening the next track ahead of time ended without a result, so it will be opened when the current track ends"
+                    );
+                    Some(Preload::Failed)
+                }
             },
             Preload::Ready(_) | Preload::Failed => None,
         };
@@ -518,18 +556,38 @@ impl Player {
         let Some(next) = self.next.take() else {
             return self.finish();
         };
+        let next_uri = next.track.uri.clone();
         let decoder = match next.preload {
             Preload::Ready(decoder) => Some(decoder),
             // Waiting for it is still quicker than starting again.
-            Preload::Opening(receiver) => match receiver.recv() {
-                Ok(Ok(decoder)) => Some(decoder),
-                Ok(Err(error)) => {
-                    warn!("could not open the next track ahead of time: {error:#}");
-                    None
+            Preload::Opening(receiver) => {
+                warn!(
+                    uri = %next_uri,
+                    "the next track was still being opened when the current one ended, so playback waits for it and there may be a gap"
+                );
+                match receiver.recv() {
+                    Ok(Ok(decoder)) => Some(decoder),
+                    Ok(Err(error)) => {
+                        warn!(uri = %next_uri, "could not open the next track: {error:#}");
+                        None
+                    }
+                    Err(_) => None,
                 }
-                Err(_) => None,
-            },
-            Preload::NotStarted | Preload::Failed => None,
+            }
+            Preload::NotStarted => {
+                warn!(
+                    uri = %next_uri,
+                    "the next track was not opened ahead of time, so it is opened now and there may be a gap"
+                );
+                None
+            }
+            Preload::Failed => {
+                warn!(
+                    uri = %next_uri,
+                    "the next track could not be opened ahead of time, so it is opened again now and there may be a gap"
+                );
+                None
+            }
         };
         let session = next.track.session;
         self.track = Some(next.track);
@@ -554,7 +612,14 @@ impl Player {
                 let uri = self.track.as_ref().map_or("", |track| track.uri.as_str());
                 info!(%uri, "playing gaplessly");
             }
-            (decoder, _) => {
+            (decoder, current) => {
+                if let (Some(decoder), Some(playback)) = (decoder.as_ref(), current) {
+                    info!(
+                        from = %playback.format,
+                        to = %decoder.format(),
+                        "the next track has a different audio format, so the device is reopened"
+                    );
+                }
                 // A new format needs the device reopened, so the old track
                 // plays out first; this is the only gap.
                 if let Some(mut playback) = self.playback.take()
@@ -572,6 +637,16 @@ impl Player {
 
     /// End of track: let the device play out, then tell the control point.
     fn finish(&mut self) {
+        if let Some(playback) = self.playback.as_ref() {
+            let played = playback.origin_seconds
+                + playback.frames_written / u64::from(playback.format.sample_rate);
+            info!(
+                session = self.session(),
+                played_seconds = played,
+                duration_seconds = ?playback.decoder.duration_seconds(),
+                "track played to its end, reporting STOPPED"
+            );
+        }
         if let Some(mut playback) = self.playback.take()
             && let Err(error) = playback.output.drain()
         {
@@ -589,7 +664,13 @@ impl Player {
     }
 
     fn track_failed(&mut self, session: u64, error: &anyhow::Error) {
-        error!("playback failed: {error:#}");
+        let uri = self.track.as_ref().map_or("", |track| track.uri.as_str());
+        error!(
+            %uri,
+            session,
+            stage = failure_stage(error),
+            "playback failed: {error:#}"
+        );
         self.state = State::Stopped;
         self.start_at_seconds = 0;
         self.renderer

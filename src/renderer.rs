@@ -268,9 +268,11 @@ impl Renderer {
         track: Option<&TrackMetadata>,
     ) -> Result<(), TransportError> {
         if didl::check_format(uri, track) == FormatCheck::Unsupported {
+            tracing::warn!(%uri, "the control point sent a track in a format this renderer cannot play, so it was refused");
             return Err(TransportError::UnsupportedFormat);
         }
         if !self.dop && didl::is_dsd(uri, track) {
+            tracing::warn!(%uri, "the control point sent a DSD track while DoP is turned off, so it was refused");
             return Err(TransportError::DopNotSupported);
         }
         Ok(())
@@ -452,12 +454,21 @@ impl Renderer {
     // to; anything about an earlier track is ignored.
 
     fn report(&self, session: u64, change: impl FnOnce(&mut TransportSnapshot)) {
+        self.report_applied(session, change);
+    }
+
+    /// Like [`Self::report`], and says whether the report was about the
+    /// current track and so took effect.
+    fn report_applied(&self, session: u64, change: impl FnOnce(&mut TransportSnapshot)) -> bool {
+        let mut applied = false;
         let _ = self.update(|state| {
             if state.session == session {
                 change(state);
+                applied = true;
             }
             Ok(())
         });
+        applied
     }
 
     pub fn report_position(&self, session: u64, seconds: u64) {
@@ -481,10 +492,16 @@ impl Renderer {
     /// The track played to the end. Control points watch for this STOPPED
     /// transition to send the next track.
     pub fn report_track_ended(&self, session: u64) {
-        self.report(session, |state| {
+        let applied = self.report_applied(session, |state| {
             state.state = TransportState::Stopped;
             state.position_seconds = 0;
         });
+        if !applied {
+            tracing::warn!(
+                session,
+                "a track ended but the control point had already moved to another track, so STOPPED was not reported"
+            );
+        }
     }
 
     /// The player moved on to the next track, whose session is `session`.
@@ -512,12 +529,19 @@ impl Renderer {
 
     /// The track could not be played; `reason` is shown on the settings page.
     pub fn report_failure(&self, session: u64, reason: String) {
-        self.report(session, |state| {
+        let applied = self.report_applied(session, |state| {
             state.state = TransportState::Stopped;
             state.status = TransportStatus::ErrorOccurred;
-            state.failure = Some(reason);
+            state.failure = Some(reason.clone());
             state.position_seconds = 0;
         });
+        if !applied {
+            tracing::warn!(
+                session,
+                %reason,
+                "a track failed but the control point had already moved to another track, so the failure was not reported"
+            );
+        }
     }
 }
 

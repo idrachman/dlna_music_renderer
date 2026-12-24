@@ -176,7 +176,22 @@ fn control(service: Service, state: &AppState, body: &str) -> Response {
     match result {
         Ok(outputs) => soap::response(service, &request.action, &outputs),
         Err(error) => {
-            tracing::debug!(action = %request.action, code = error.code, "UPnP action failed");
+            // A refusal of a playback command is why a track does not play or
+            // the control point does not move on, so it is worth a warning.
+            let playback_service = matches!(
+                service,
+                Service::AvTransport | Service::OpenHomePlaylist
+            );
+            if playback_service && matches!(error.code, 701 | 702 | 710 | 711 | 714 | 801) {
+                tracing::warn!(
+                    action = %request.action,
+                    code = error.code,
+                    reason = error.description,
+                    "the renderer refused a playback command from the control point"
+                );
+            } else {
+                tracing::debug!(action = %request.action, code = error.code, "UPnP action failed");
+            }
             soap::fault(error)
         }
     }

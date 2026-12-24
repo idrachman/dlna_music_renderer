@@ -1,6 +1,6 @@
 [package]
 name = "dlna_music_renderer"
-version = "0.5.4"
+version = "0.5.5"
 edition = "2024"
 description = "Bit-perfect, gapless UPnP/DLNA audio renderer"
 repository = "https://github.com/idrachman/dlna_music_renderer"
